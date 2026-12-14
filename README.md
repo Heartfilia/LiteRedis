@@ -212,6 +212,10 @@ Redis、SSH 和代理凭据保存在当前系统用户的 LiteRedis 配置目录
 
 ## 打包发布
 
+每次推送到 `main`，GitHub Actions 的 **CI** 会自动运行前端构建、Lint、单元测试、生产依赖审计，以及 Go 静态检查、构建、测试和依赖检查。普通推送不会生成安装包或发布新版本。
+
+只有推送 `v*` 标签才会触发 **Release**。它会对该标签对应的提交重新运行同一套 CI，并校验该版本的中英文更新说明。全部通过后才开始打包。
+
 发布工作流在同一版本下生成两种 macOS DMG、Windows x64 安装版和便携版、Linux x64 压缩包，并生成 `SHA256SUMS`。缺少任何一个包或文件为空时不进入发布步骤。macOS 和 Windows 的系统版本信息使用 tag 的三段数字，应用内保留完整版本号。
 
 ### macOS 打包
@@ -375,7 +379,8 @@ LiteRedis/
 │   └── appicon.png          # 应用图标源文件
 │
 └── .github/workflows/
-    └── release.yml          # CI/CD：tag 触发，自动构建三平台并发布 Release
+    ├── ci.yml               # 推送 main 自动检测，发版时复用
+    └── release.yml          # v* 标签触发，检测通过后构建三平台并发布 Release
 ```
 
 ---

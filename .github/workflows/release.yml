@@ -6,70 +6,12 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # ─────────────────────────────────────────
-  # 发版前必须先通过测试，避免发出编译/tests 失败的包
-  # ─────────────────────────────────────────
+  # Recheck the tagged commit, even if main previously passed CI.
   test:
-    name: Vet and test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Validate bilingual release notes for tag
-        run: node frontend/scripts/check-release-notes.mjs
-
-      # main.go 用 //go:embed all:frontend/dist，前端必须先构建，
-      # 否则 go vet / build / test 都会因为找不到 frontend/dist 而失败
-      - name: Install frontend deps
-        run: npm ci
-        working-directory: frontend
-
-      - name: Frontend build
-        run: npm run build
-        working-directory: frontend
-
-      - name: Frontend lint
-        run: npm run lint
-        working-directory: frontend
-
-      # 只审计随应用交付的运行时依赖。vite → fdir/tinyglobby → picomatch
-      # 属于构建工具链，当前 picomatch <=4.0.7 的 ReDoS 通告上游还没有修复版本
-      # （最新 vite 仍依赖它），这些包不会进入应用包。生产依赖仍保持 moderate 门禁。
-      - name: Frontend dependency audit
-        run: npm audit --omit=dev --audit-level=moderate
-        working-directory: frontend
-
-      - name: Go vulnerability scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-
-      - name: Go vet
-        run: CGO_ENABLED=0 go vet ./...
-
-      - name: Go build
-        run: CGO_ENABLED=0 go build ./...
-
-      - name: Go test
-        run: CGO_ENABLED=0 go test -count=1 -timeout 300s ./...
-
-      - name: Frontend unit tests
-        run: node --test src/utils/*.test.js src/stores/*.test.js
-        working-directory: frontend
-
-      # Browser smoke tests run locally via npm run e2e, not in release CI.
+    uses: ./.github/workflows/ci.yml
 
   # ─────────────────────────────────────────
   # macOS: separate native DMGs, using the same SDK for both builds
@@ -240,6 +182,8 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [build-macos, build-linux-amd64, build-windows]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
