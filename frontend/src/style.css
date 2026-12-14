@@ -70,6 +70,32 @@ code,
   --focus-ring-color: rgba(96, 165, 250, 0.85);
 }
 
+/* 系统表面材质：主题类也用于 Teleport 浮层，不依赖 app-layout 继承。 */
+:root {
+  --surface-base: #f5f7fa;
+  --surface-raised: #ffffff;
+  --surface-chrome: #f8fafc;
+  --surface-inset: #f1f5f9;
+  --surface-border: #dfe5ed;
+  --surface-divider: #e8edf3;
+  --surface-text: #1e293b;
+  --surface-muted: #64748b;
+  --surface-panel-shadow: 0 2px 8px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --surface-dialog-shadow: 0 24px 70px rgba(15, 23, 42, 0.2), 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.theme-dark {
+  --surface-base: #172131;
+  --surface-raised: #1e293b;
+  --surface-chrome: #192334;
+  --surface-inset: #162032;
+  --surface-border: #36465d;
+  --surface-divider: #2e3d52;
+  --surface-text: #f1f5f9;
+  --surface-muted: #a8b6c9;
+  --surface-panel-shadow: 0 2px 8px rgba(2, 6, 23, 0.12), 0 1px 2px rgba(2, 6, 23, 0.1);
+  --surface-dialog-shadow: 0 24px 70px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
 /* 键盘焦点：统一描边（鼠标点击不触发，不影响现有 hover 样式） */
 button:focus-visible,
 a:focus-visible,

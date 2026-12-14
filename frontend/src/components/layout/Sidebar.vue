@@ -942,8 +942,7 @@ async function disconnectConn(id) {
   border-radius: var(--app-panel-radius);
   border: 1px solid var(--app-panel-border);
   background: var(--app-sidebar-bg);
-  box-shadow: 0 18px 38px rgba(148, 163, 184, 0.16);
-  backdrop-filter: blur(14px);
+  box-shadow: var(--surface-panel-shadow);
   color: var(--app-muted);
   display: flex;
   flex-direction: column;
@@ -954,7 +953,7 @@ async function disconnectConn(id) {
 }
 .sidebar.theme-dark {
   backdrop-filter: none;
-  box-shadow: 0 18px 38px rgba(2, 6, 23, 0.32);
+  box-shadow: var(--surface-panel-shadow);
 }
 .sidebar.collapsed {
   width: 44px;
@@ -1090,7 +1089,7 @@ async function disconnectConn(id) {
   min-height: 36px;
   padding: 4px 12px 2px;
   box-sizing: border-box;
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.65), rgba(241, 245, 249, 0.94));
+  background: var(--app-sidebar-bg);
   position: relative;
 }
 .sidebar-footer::before {
@@ -1103,7 +1102,7 @@ async function disconnectConn(id) {
   background: var(--app-panel-border);
 }
 .sidebar.theme-dark .sidebar-footer {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.98), rgba(11, 18, 32, 0.995));
+  background: var(--app-sidebar-bg);
 }
 .sidebar.theme-dark .sidebar-footer::before {
   background: rgba(51, 65, 85, 0.92);

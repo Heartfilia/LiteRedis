@@ -46,6 +46,10 @@
 - 支持整目录勾选（父目录显示半选状态）与 `Shift` 连选
 - 批量删除（`UNLINK` 分片执行）、批量设置 TTL / 永久、批量改前缀
 - **导出 / 导入**：导出为 JSON 或可直接 `redis-cli` 执行的命令文件，导出的 JSON 可以再导回去（已存在的 key 默认跳过）
+- JSON 新导出采用 `{"format":"literedis","version":2,"keys":[...]}` 格式；键名、值、Hash/Stream 字段名和集合成员使用 `{ "encoding": "utf8" | "base64", "data": "..." }`，有效 UTF-8 保持可读，其余字节用标准 Base64 无损保存（不是加密）。Hash/Stream 字段改用字段和值对象数组，避免二进制字段名经 JSON 属性名丢失。示例见 [导出格式说明](docs/export-format.md)。
+- 继续支持旧版 JSON 数组导入；新版导出文件不能交给旧版 LiteRedis 导入。旧文件若已在过去导出时丢失非法 UTF-8 字节，本次不能恢复。导入先校验整个文件的编码、结构、重复键/字段和所有 key 的安全预算，校验失败不会开始 Redis 写入；运行期间的 Redis 错误仍可能发生在前面 key 已写入之后，不是全文件事务。
+- 导入在构造容器前检查数组/对象项数及全文件 200 万 JSON 值节点预算；高扇出文件可能需要拆分，即使不足 64MiB。Stream 保留字段和值字节但不保留消息内字段顺序；源消息有重复字段名时拒绝导出，不静默合并。
+- 命令文件按 `redis-cli` 双引号参数规则转义，控制字节和非 ASCII 字节使用命名转义或 `\xHH`；这是供 `redis-cli` 交互输入的命令文本，不是 shell 脚本，也不是 `redis-cli --pipe` 所需的 RESP 协议流。
 - **跨实例复制**：把选中的 key 连同 TTL 复制到另一个已连接的实例（已存在的 key 默认跳过）
 - 导入/复制前显示目标连接、DB 和限制；当前界面固定为跳过已有 key，不提供覆盖开关。
 - 切换连接或 DB 会自动清空选中，避免误删
@@ -179,18 +183,19 @@ Redis、SSH 和代理凭据保存在当前系统用户的 LiteRedis 配置目录
 
 ## 应用内更新
 
-设置面板底部点版本号即可检查更新；发现新版本后点「执行更新」，会自动下载、校验、替换并重启，不需要去 GitHub 手动下载。
+设置面板底部点版本号即可检查更新；发现新版本后点「执行更新」。更新准备好后仍会检查正在保存的内容，并在需要时请求退出确认。选择继续使用后，可以再点「重启以更新」，无需重复下载；正常退出也会完成更新并重新打开应用。
 
 | 环节 | 行为 |
 |---|---|
-| 检查 | 读取 `releases/latest` 的网页 302 跳转获取 tag，不调用 GitHub API，不需要 token |
+| 检查 | 正式版读取 `releases/latest` 的网页 302 跳转获取 tag，不需要 token；预览版通过 GitHub API 查询 |
 | 校验 | 安装包对照 Release 里的 `SHA256SUMS` 做 SHA-256 校验，不匹配直接拒绝安装 |
-| macOS | 挂载 dmg → 复制 `.app` → 进程退出后原子替换 → 自动重新打开（必须从 `.app` 运行，在 dmg 里直接跑无法替换） |
-| Windows | 原地替换 `LiteRedis.exe`（允许重命名运行中的 exe），随后自动重启 |
+| macOS | Apple Silicon 选 `LiteRedis-macos-arm64.dmg`，Intel 选 `LiteRedis-macos-amd64.dmg`。请先把 `.app` 拖到「应用程序」再运行；更新按运行架构下载，退出后替换并重新打开 |
+| Windows x64 安装版 | 首次下载 `LiteRedis-amd64-installer.exe`。后续更新根据系统登记的安装路径识别，退出后确认 Windows 管理员权限提示，在原目录升级并重新打开 |
+| Windows x64 便携版 | 下载 `LiteRedis.exe` 放在可写目录。更新只替换正在运行的便携副本，不会切换为安装版；两种版本共用当前用户的配置 |
 | Linux | 解压 `tar.gz` 替换二进制后重启 |
-| 失败兜底 | 任一步骤失败都会回退成「打开安装包」由你手动完成，不会把应用留在半更新状态 |
+| 异常处理 | 缺少匹配包、校验失败时不安装。Windows 需要系统自带的 Windows PowerShell；取消权限请求后可重新尝试。macOS / Linux 自动安装准备失败时会尝试打开已校验的包 |
 
-> 目前只发布 macOS Apple Silicon 包，Intel 机器会提示到发布页手动下载。
+> 已发布的旧客户端仍使用旧更新逻辑。旧 Intel 构建或安装在受保护目录的旧 Windows 安装版若无法自动升级，请从 [Releases](https://github.com/Heartfilia/LiteRedis/releases) 下载匹配的新包，退出后手动覆盖一次。此后可使用应用内更新。
 
 ### 应用包更新代理
 
@@ -206,6 +211,8 @@ Redis、SSH 和代理凭据保存在当前系统用户的 LiteRedis 配置目录
 ---
 
 ## 打包发布
+
+发布工作流在同一版本下生成两种 macOS DMG、Windows x64 安装版和便携版、Linux x64 压缩包，并生成 `SHA256SUMS`。缺少任何一个包或文件为空时不进入发布步骤。macOS 和 Windows 的系统版本信息使用 tag 的三段数字，应用内保留完整版本号。
 
 ### macOS 打包
 
@@ -234,6 +241,7 @@ wails build -platform darwin/universal
 |------|------|------|
 | **TDM-GCC / MinGW-w64** | Go CGo 需要 C 编译器 | [TDM-GCC](https://jmeubank.github.io/tdm-gcc/) |
 | **WebView2** | Win10/11 已内置，否则运行时自动安装 | — |
+| **NSIS 3** | 生成安装版，确保 `makensis` 在 `PATH` 中 | [NSIS](https://nsis.sourceforge.io/Download) |
 
 安装 GCC 后将其 `bin` 目录加入系统 `PATH`，然后验证：
 
@@ -248,10 +256,11 @@ wails doctor
 wails build
 
 # 生产包（隐藏控制台窗口 + 生成 NSIS 安装程序）
-wails build -nsis -clean
+makensis /VERSION
+wails build -platform windows/amd64 -nsis -clean
 ```
 
-产物路径：`build/bin/LiteRedis.exe`（加 `-nsis` 还会生成安装包）
+确认同时生成 `build/bin/LiteRedis-amd64-installer.exe`（安装版）和 `build/bin/LiteRedis.exe`（便携版）。如果找不到 `makensis`，Wails 可能只给出警告并跳过安装包。
 
 > 最常见的坑：GCC 没加入 PATH，`wails doctor` 会报红，按提示修复即可。
 

@@ -191,7 +191,7 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 			if err := ctx.Err(); err != nil {
 				return entry, err
 			}
-			values, err := client.XRangeN(ctx, key, start, end, exportPageSize).Result()
+			values, err := readExportStreamPage(ctx, client, key, start, end)
 			if err != nil {
 				return entry, err
 			}
@@ -202,15 +202,12 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 				if err := add(len(item.ID), 1); err != nil {
 					return entry, err
 				}
-				fields := make(map[string]string, len(item.Values))
-				for field, raw := range item.Values {
-					value := fmt.Sprint(raw)
+				for field, value := range item.Fields {
 					if err := add(len(field)+len(value), 1); err != nil {
 						return entry, err
 					}
-					fields[field] = value
 				}
-				entry.Stream = append(entry.Stream, config.StreamEntry{ID: item.ID, Fields: fields})
+				entry.Stream = append(entry.Stream, item)
 			}
 			last := values[len(values)-1].ID
 			if last == end {
@@ -315,7 +312,7 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 		if _, err := io.WriteString(w, "# LiteRedis export\n"); err != nil {
 			return err
 		}
-	} else if _, err := io.WriteString(w, "[\n"); err != nil {
+	} else if _, err := io.WriteString(w, exportJSONHeader); err != nil {
 		return err
 	}
 	// 命令导出按行写入，缓冲避免每个元素都触发磁盘系统调用。
@@ -337,7 +334,7 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 					return err
 				}
 			}
-			err = encoder.Encode(entry)
+			err = encoder.Encode(encodeExportJSONKey(entry))
 		}
 		if err != nil {
 			return err
@@ -350,7 +347,7 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 		}
 	}
 	if !commands {
-		if _, err := io.WriteString(buffer, "]\n"); err != nil {
+		if _, err := io.WriteString(buffer, exportJSONFooter); err != nil {
 			return err
 		}
 	}
@@ -392,7 +389,7 @@ func (w *exportBudgetWriter) Write(p []byte) (int, error) {
 // WriteExportedKey 把导出的 key 写回（用于跨实例复制）。
 // overwrite=false 时目标已存在则跳过，返回 false。
 func WriteExportedKey(ctx context.Context, client redis.UniversalClient, entry config.ExportedKey, overwrite bool) (bool, error) {
-	if entry.Key == "" || entry.TTL == -2 {
+	if entry.TTL == -2 {
 		return false, nil
 	}
 	// 所有内容先校验，不能先删目标再发现导入数据无效。
@@ -558,11 +555,6 @@ func CopyKeysToDB(ctx context.Context, client redis.UniversalClient, keys []stri
 	return copied, skipped, failed, nil
 }
 
-// FormatExportJSON 输出结构化 JSON
-func FormatExportJSON(entries []config.ExportedKey) ([]byte, error) {
-	return json.MarshalIndent(entries, "", "  ")
-}
-
 // FormatExportCommands 输出可直接 redis-cli 执行的命令
 func FormatExportCommands(entries []config.ExportedKey) string {
 	var builder strings.Builder
@@ -651,14 +643,34 @@ func writeExportCommands(out io.Writer, entries []config.ExportedKey, header boo
 	return builder.err
 }
 
-// quoteRedisArg 按 redis-cli 习惯给参数加引号并转义
+// quoteRedisArg uses redis-cli's double-quoted byte escapes, not Go/JSON
+// escapes. The output is ASCII and one line even for arbitrary Redis bytes.
 func quoteRedisArg(value string) string {
-	escaped := strings.NewReplacer(
-		"\\", "\\\\",
-		"\"", "\\\"",
-		"\n", "\\n",
-		"\r", "\\r",
-		"\t", "\\t",
-	).Replace(value)
-	return "\"" + escaped + "\""
+	const hex = "0123456789abcdef"
+	var out strings.Builder
+	out.WriteByte('"')
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		switch b {
+		case '\\', '"':
+			out.WriteByte('\\')
+			out.WriteByte(b)
+		case '\n':
+			out.WriteString(`\n`)
+		case '\r':
+			out.WriteString(`\r`)
+		case '\t':
+			out.WriteString(`\t`)
+		default:
+			if b < 0x20 || b >= 0x7f {
+				out.WriteString(`\x`)
+				out.WriteByte(hex[b>>4])
+				out.WriteByte(hex[b&15])
+			} else {
+				out.WriteByte(b)
+			}
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
 }

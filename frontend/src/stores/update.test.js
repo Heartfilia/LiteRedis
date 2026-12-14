@@ -187,6 +187,22 @@ test('重启态：迟到的进度事件被忽略，状态保持重启', async ()
   assert.equal(store.updating, true)
 })
 
+test('暂缓重启后可再次确认，不重新下载或重复启动安装程序', async () => {
+  resetMocks({ startResult: { success: true, needs_restart: true } })
+  const store = freshStore()
+  await store.install()
+  store.deferRestart()
+  assert.equal(store.updating, false)
+  assert.equal(store.readyToRestart, true)
+  store.onProgress({ stage: 'download', percent: 3 })
+  await store.check({ silent: true })
+  await store.install()
+  await store.runPrimaryAction()
+  assert.equal(store.restarting, true)
+  assert.equal(state.check, 0)
+  assert.equal(state.start, 1)
+})
+
 test('安装失败（needs_restart=false）不进入重启态', async () => {
   resetMocks({
     release: { need_update: true, latest: '1.3.0' },

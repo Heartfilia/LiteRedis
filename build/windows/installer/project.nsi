@@ -74,6 +74,20 @@ ShowInstDetails show # This will always show the installation details.
 
 Function .onInit
    !insertmacro wails.checkArchitecture
+   SetRegView 64
+   # Keep an explicit /D=... override. For interactive upgrades, also
+   # understand older Wails registrations which only wrote DisplayIcon.
+   IfSilent done
+   ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+   ${If} $0 == ""
+       ReadRegStr $1 HKLM "${UNINST_KEY}" "DisplayIcon"
+       ${GetParent} "$1" $0
+   ${EndIf}
+   ${If} $0 != ""
+   ${AndIf} ${FileExists} "$0\${PRODUCT_EXECUTABLE}"
+       StrCpy $INSTDIR $0
+   ${EndIf}
+   done:
 FunctionEnd
 
 Section
@@ -89,6 +103,7 @@ Section
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
     !insertmacro wails.writeUninstaller
+    WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
 Section "uninstall" 
@@ -96,10 +111,11 @@ Section "uninstall"
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
-    RMDir /r $INSTDIR
+    Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
 
     !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR"
 SectionEnd

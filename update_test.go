@@ -105,16 +105,16 @@ func TestPickAssetForPlatformMatchesArchitecture(t *testing.T) {
 		{Name: "LiteRedis-arm64-installer.exe"},
 		{Name: "LiteRedis-amd64-installer.exe"},
 	}
-	if got := pickAssetForPlatform(assets, "darwin", "arm64"); got == nil || got.Name != "LiteRedis-macos-arm64.dmg" {
+	if got := pickAssetForPlatform(assets, "darwin", "arm64", false); got == nil || got.Name != "LiteRedis-macos-arm64.dmg" {
 		t.Fatalf("darwin/arm64 asset = %#v", got)
 	}
-	if got := pickAssetForPlatform(assets, "darwin", "amd64"); got == nil || got.Name != "LiteRedis-macos-amd64.dmg" {
+	if got := pickAssetForPlatform(assets, "darwin", "amd64", false); got == nil || got.Name != "LiteRedis-macos-amd64.dmg" {
 		t.Fatalf("darwin/amd64 asset = %#v", got)
 	}
-	if got := pickAssetForPlatform(assets[:1], "darwin", "amd64"); got != nil {
+	if got := pickAssetForPlatform(assets[:1], "darwin", "amd64", false); got != nil {
 		t.Fatalf("wrong-architecture asset selected: %#v", got)
 	}
-	if got := pickAssetForPlatform(assets, "windows", "amd64"); got == nil || got.Name != "LiteRedis-amd64-installer.exe" {
+	if got := pickAssetForPlatform(assets, "windows", "amd64", true); got == nil || got.Name != "LiteRedis-amd64-installer.exe" {
 		t.Fatalf("windows/amd64 asset = %#v", got)
 	}
 }
@@ -185,17 +185,30 @@ func TestScheduleUpdateCleanup(t *testing.T) {
 	t.Fatal("scheduled update directory was not removed")
 }
 
-func TestPickAssetPrefersPortableWindowsExe(t *testing.T) {
+func TestWindowsUpdatesNeverSwitchInstallMode(t *testing.T) {
 	assets := []ReleaseAsset{
+		{Name: "LiteRedis-arm64-installer.exe"},
+		{Name: "LiteRedis-arm64.exe"},
+		{Name: "other.exe"},
 		{Name: "LiteRedis-amd64-installer.exe"},
 		{Name: "LiteRedis.exe"},
 	}
-	got := pickAssetForPlatform(assets, "windows", "amd64")
-	if got == nil || got.Name != "LiteRedis.exe" {
-		t.Fatalf("portable windows asset = %#v", got)
-	}
-	if got := pickAssetForPlatform([]ReleaseAsset{{Name: "LiteRedis-amd64-installer.exe"}}, "windows", "amd64"); got == nil {
-		t.Fatal("installer fallback was not selected")
+	for _, installed := range []bool{true, false} {
+		want, other := windowsPortable, windowsInstaller
+		if installed {
+			want, other = other, want
+		}
+		for _, source := range [][]ReleaseAsset{assets, releaseAssetsForPlatform("v1.2.3", "windows", "amd64")} {
+			if got := pickAssetForPlatform(source, "windows", "amd64", installed); got == nil || got.Name != want {
+				t.Fatalf("want %s, got %#v", want, got)
+			}
+		}
+		if got := pickAssetForPlatform([]ReleaseAsset{{Name: other}}, "windows", "amd64", installed); got != nil {
+			t.Fatalf("selected wrong distribution: %s", got.Name)
+		}
+		if got := pickAssetForPlatform(assets, "windows", "arm64", installed); got != nil {
+			t.Fatalf("unexpected unsupported platform asset: %s", got.Name)
+		}
 	}
 }
 
@@ -377,7 +390,8 @@ func TestReleaseAssetsForPlatformAvoidsGitHubAPI(t *testing.T) {
 		wantNames    []string
 	}{
 		{"darwin", "arm64", []string{"LiteRedis-macos-arm64.dmg", "SHA256SUMS"}},
-		{"darwin", "amd64", nil},
+		{"darwin", "amd64", []string{"LiteRedis-macos-amd64.dmg", "SHA256SUMS"}},
+		{"darwin", "386", nil},
 		{"linux", "amd64", []string{"LiteRedis-linux-amd64.tar.gz", "SHA256SUMS"}},
 		{"windows", "amd64", []string{"LiteRedis.exe", "LiteRedis-amd64-installer.exe", "SHA256SUMS"}},
 	}

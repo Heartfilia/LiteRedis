@@ -19,6 +19,42 @@ async function openSettings(page, { language = 'zh', theme = 'light', apiEnabled
   await expect(page.locator('.settings-panel')).toBeVisible()
 }
 
+for (const theme of ['light', 'dark', 'green', 'geek']) {
+  test(`system materials retain settings contrast, focus and scroll boundaries (${theme})`, async ({ page }, testInfo) => {
+    await openSettings(page, { theme })
+    const panel = page.locator('.settings-panel')
+    const dark = theme === 'dark' || theme === 'geek'
+    const input = panel.locator('.count-input-row input').first()
+    await expect(panel.locator('.setting-item').first()).toHaveCSS('box-shadow', 'none')
+    await expect(panel.locator('.label-hint').first()).toHaveCSS('color', dark ? 'rgb(168, 182, 201)' : 'rgb(100, 116, 139)')
+    await expect(panel.locator('.setting-item').first()).toHaveCSS('background-color', dark ? 'rgb(30, 41, 59)' : 'rgb(255, 255, 255)')
+    await expect(page.locator('.settings-card')).toHaveCSS('border-radius', '18px')
+    await input.focus()
+    await expect(input).toHaveCSS('border-color', dark ? 'rgb(96, 165, 250)' : 'rgb(59, 130, 246)')
+    await input.fill('0')
+    await input.blur()
+    await expect(input).toHaveClass(/input-invalid/)
+    await input.focus()
+    await expect(input).toHaveCSS('border-color', dark ? 'rgba(248, 113, 113, 0.9)' : 'rgba(239, 68, 68, 0.9)')
+    await expect(panel.locator('.input-error-text').first()).toBeVisible()
+    await panel.locator('.btn-save').click()
+    await expect(page.locator('.settings-toast')).toContainText('只允许输入1到10000')
+    await input.fill('200')
+    await input.blur()
+    await expect(panel.locator('.btn-save')).toBeEnabled()
+    expect(await panel.locator('.settings-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const headerTop = await panel.locator('.settings-header').evaluate(el => el.getBoundingClientRect().top)
+    await panel.locator('.settings-body').evaluate(el => { el.scrollTop = el.scrollHeight })
+    expect(await panel.locator('.settings-header').evaluate(el => el.getBoundingClientRect().top)).toBe(headerTop)
+    await expect(panel.locator('.btn-save')).toBeInViewport()
+    await panel.locator('.settings-body').evaluate(el => { el.scrollTop = 0 })
+    await page.screenshot({ path: testInfo.outputPath(`settings-${theme}.png`), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath(`workspace-${theme}.png`), animations: 'disabled' })
+  })
+}
+
 test('update proxy address defaults to the local 1081 port on first use', async ({ page }) => {
   await openSettings(page)
   const panel = page.locator('.settings-panel')
@@ -80,7 +116,7 @@ for (const language of ['zh', 'en']) {
       await expect(softwareGuide).not.toContainText('settings.')
       await softwareGuide.getByRole('button', { name: language === 'zh' ? '查看新功能' : 'View new features' }).click()
       await expect(page.locator('.wn-overlay')).toBeVisible()
-      await expect(page.locator('.wn-notes')).toContainText(language === 'zh' ? '软件说明' : 'Software guide')
+      await expect(page.locator('.wn-notes')).toContainText(language === 'zh' ? '待发布更新' : 'Pending changes')
       await page.keyboard.press('Escape')
       await expect(page.locator('.wn-overlay')).toHaveCount(0)
       await expect(panel).toBeVisible()

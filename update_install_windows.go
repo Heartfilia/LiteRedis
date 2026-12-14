@@ -3,75 +3,133 @@
 package main
 
 import (
+	"bufio"
+	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
-const detachProcess = 0x00000008
+//go:embed build/windows/apply-update.ps1
+var windowsUpdateScript string
 
-func installDownloadedUpdate(assetPath string, asset ReleaseAsset) (string, bool, error) {
-	exePath, err := os.Executable()
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\LiteRedisLiteRedis`
+
+func isWindowsInstallation() (bool, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return false, err
+	}
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallKey, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer key.Close()
+	location, _, err := key.GetStringValue("InstallLocation")
+	if err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return false, err
+	}
+	// Older Wails installers only registered the path as DisplayIcon.
+	var icon string
+	if location == "" {
+		icon, _, err = key.GetStringValue("DisplayIcon")
+		if err != nil {
+			return false, err
+		}
+	}
+	return matchesInstalledExe(exe, location, icon), nil
+}
+
+func matchesInstalledExe(exe, location, icon string) bool {
+	registered := strings.Trim(strings.TrimSuffix(icon, ",0"), `"`)
+	if location != "" {
+		registered = filepath.Join(location, windowsPortable)
+	}
+	if !filepath.IsAbs(registered) {
+		return false
+	}
+	return strings.EqualFold(filepath.Clean(exe), filepath.Clean(registered))
+}
+
+func installDownloadedUpdate(assetPath string, asset ReleaseAsset, manifest []byte) (string, bool, error) {
+	exe, err := os.Executable()
 	if err != nil {
 		return "", false, err
 	}
-	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
-		exePath = resolved
-	}
-
-	if strings.Contains(strings.ToLower(asset.Name), "installer") {
-		return runSilentInstaller(assetPath)
-	}
-
-	stagePath := exePath + ".new"
-	_ = os.Remove(stagePath)
-	if err := copyFile(assetPath, stagePath); err != nil {
-		return "", false, fmt.Errorf("准备新版本失败: %w", err)
-	}
-
-	oldPath := exePath + ".old"
-	_ = os.Remove(oldPath)
-	// Windows 允许重命名正在运行的 exe，因此可以同步完成替换
-	if err := os.Rename(exePath, oldPath); err != nil {
-		_ = os.Remove(stagePath)
-		return "", false, fmt.Errorf("替换可执行文件失败: %w", err)
-	}
-	if err := os.Rename(stagePath, exePath); err != nil {
-		_ = os.Rename(oldPath, exePath)
-		_ = os.Remove(stagePath)
-		return "", false, fmt.Errorf("写入新版本失败: %w", err)
-	}
-
-	script := fmt.Sprintf("@echo off\r\nping -n 3 127.0.0.1 >nul\r\nstart \"\" \"%s\"\r\ndel /f /q \"%s\" >nul 2>&1\r\n", exePath, oldPath)
-	batPath := filepath.Join(os.TempDir(), "literedis-relaunch.bat")
-	if err := os.WriteFile(batPath, []byte(script), 0600); err != nil {
+	installed, err := isWindowsInstallation()
+	if err != nil {
 		return "", false, err
 	}
-	cmd := exec.Command("cmd", "/c", batPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachProcess}
-	if err := cmd.Start(); err != nil {
-		if startErr := exec.Command(exePath).Start(); startErr != nil {
-			return "", false, startErr
-		}
+	if (installed && asset.Name != windowsInstaller) || (!installed && asset.Name != windowsPortable) {
+		return "", false, fmt.Errorf("安装方式已变化，请重新检查更新")
 	}
-	return "更新完成，应用正在重启", true, nil
+	digest, err := checksumForAsset(manifest, asset.Name)
+	if err != nil {
+		return "", false, err
+	}
+	if !installed {
+		probe, err := os.CreateTemp(filepath.Dir(exe), ".literedis-write-*")
+		if err != nil {
+			return "", false, fmt.Errorf("便携版所在目录不可写，请移至可写目录后重试: %w", err)
+		}
+		probe.Close()
+		_ = os.Remove(probe.Name())
+	}
+	if err := startWindowsUpdate(exe, assetPath, digest, installed); err != nil {
+		return "", false, err
+	}
+	if installed {
+		return "更新已就绪，退出后请确认 Windows 安装权限请求", true, nil
+	}
+	return "更新已就绪，退出后将自动替换并重新打开", true, nil
 }
 
-// runSilentInstaller 没有裸 exe 时退回 NSIS 静默安装
-func runSilentInstaller(installerPath string) (string, bool, error) {
-	script := fmt.Sprintf("@echo off\r\n:wait\r\ntasklist /FI \"PID eq %d\" 2>nul | find \"%d\" >nul\r\nif not errorlevel 1 (\r\n  ping -n 2 127.0.0.1 >nul\r\n  goto wait\r\n)\r\nstart \"\" \"%s\" /S\r\n",
-		os.Getpid(), os.Getpid(), installerPath)
-	batPath := filepath.Join(os.TempDir(), "literedis-install.bat")
-	if err := os.WriteFile(batPath, []byte(script), 0600); err != nil {
-		return "", false, err
+// Keep the helper at the current user's privilege level. Only the verified
+// NSIS installer requests UAC. Paths are data, never interpolated into code.
+func startWindowsUpdate(exe, assetPath, digest string, installed bool) error {
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
 	}
-	cmd := exec.Command("cmd", "/c", batPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachProcess}
+	ps := filepath.Join(system, `WindowsPowerShell\v1.0\powershell.exe`)
+	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", windowsUpdateScript)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.Dir = system
+	cmd.Env = append(os.Environ(), "LR_PARENT="+strconv.Itoa(os.Getpid()), "LR_TARGET="+exe,
+		"LR_PACKAGE="+assetPath, "LR_SHA256="+digest, "LR_INSTALLED="+strconv.FormatBool(installed))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
-		return "", false, err
+		return err
 	}
-	return "安装程序已启动，应用正在重启", true, nil
+	// Do not quit the app if the helper could not load or bind to our PID.
+	ready := make(chan bool, 1)
+	go func() {
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		ready <- err == nil && strings.TrimSpace(line) == "ready"
+		_ = cmd.Wait()
+	}()
+	select {
+	case ok := <-ready:
+		if ok {
+			return nil
+		}
+	case <-time.After(15 * time.Second):
+	}
+	_ = cmd.Process.Kill()
+	return fmt.Errorf("无法启动 Windows 更新助手，请检查系统 PowerShell 是否可用")
 }

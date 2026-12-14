@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func installDownloadedUpdate(assetPath string, asset ReleaseAsset) (string, bool, error) {
+func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (string, bool, error) {
 	execPath, err := os.Executable()
 	if err != nil {
 		return "", false, err

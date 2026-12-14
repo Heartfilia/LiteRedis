@@ -36,6 +36,8 @@ const (
 	updateTempMaxAge      = 24 * time.Hour
 	updateTempPrefix      = "literedis-update-"
 	updateProgressEvent   = "update:progress"
+	windowsInstaller      = "LiteRedis-amd64-installer.exe"
+	windowsPortable       = "LiteRedis.exe"
 	// updateReleaseCacheTTL 缓存 GitHub Release 响应，避免重复点击把 60 次/小时的配额打满
 	updateReleaseCacheTTL = 2 * time.Minute
 	updateReleaseMaxBytes = 4 << 20
@@ -360,12 +362,16 @@ func (a *App) CheckLatestRelease() VersionInfo {
 
 // updateMu 防止双击"更新"并发触发两次下载与安装
 var updateMu sync.Mutex
+var restartPending bool // protected by updateMu; a helper is already waiting for exit
 
 func (a *App) StartUpdate() UpdateResult {
 	if !updateMu.TryLock() {
 		return UpdateResult{Success: false, Message: "更新正在进行中，请稍候"}
 	}
 	defer updateMu.Unlock()
+	if restartPending {
+		return UpdateResult{Success: true, NeedsRestart: true, Message: "更新已就绪，请重启应用"}
+	}
 
 	emit := func(progress UpdateProgress) {
 		if a.ctx == nil {
@@ -379,13 +385,16 @@ func (a *App) StartUpdate() UpdateResult {
 		return UpdateResult{Success: false, Message: err.Error()}
 	}
 
-	asset := pickAsset(release.Assets)
+	if compareSemver(AppVersion, release.TagName) >= 0 {
+		return UpdateResult{Message: "没有可安装的更新", ReleaseURL: release.HTMLURL}
+	}
+	installed, err := isWindowsInstallation()
+	if err != nil {
+		return UpdateResult{Message: "无法确认安装目录: " + err.Error(), ReleaseURL: release.HTMLURL}
+	}
+	asset := pickAssetForPlatform(release.Assets, runtime.GOOS, runtime.GOARCH, installed)
 	if asset == nil {
-		message := "未找到适合当前平台的更新包"
-		if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
-			message = "当前版本暂未提供 macOS Intel 安装包，请到发布页手动下载或使用 Apple Silicon 设备"
-		}
-		return UpdateResult{Success: false, Message: message, ReleaseURL: release.HTMLURL}
+		return UpdateResult{Message: "未找到匹配当前平台和安装方式的更新包", ReleaseURL: release.HTMLURL}
 	}
 	checksumAsset := pickChecksumAsset(release.Assets)
 	if checksumAsset == nil {
@@ -423,9 +432,12 @@ func (a *App) StartUpdate() UpdateResult {
 	}
 
 	emit(UpdateProgress{Stage: "install", Percent: 100})
-	message, needsRestart, installErr := installDownloadedUpdate(targetPath, *asset)
+	message, needsRestart, installErr := installDownloadedUpdate(targetPath, *asset, manifest)
 	if installErr != nil {
-		// 自动安装失败时退回旧行为：打开安装包让用户手动完成
+		// A portable EXE is not an installer. Never launch it out of the temp directory.
+		if runtime.GOOS == "windows" {
+			return UpdateResult{Message: "自动安装失败: " + installErr.Error(), ReleaseURL: release.HTMLURL, AssetName: asset.Name}
+		}
 		if err := openInstaller(targetPath); err != nil {
 			return UpdateResult{Success: false, Message: "自动安装失败: " + installErr.Error(), ReleaseURL: release.HTMLURL, AssetName: asset.Name, AssetPath: targetPath}
 		}
@@ -441,13 +453,10 @@ func (a *App) StartUpdate() UpdateResult {
 	}
 
 	if needsRestart {
-		// 给前端一点时间展示"正在重启"，随后由更新程序接管启动
-		go func() {
-			time.Sleep(600 * time.Millisecond)
-			if a.ctx != nil {
-				wailsruntime.Quit(a.ctx)
-			}
-		}()
+		// The frontend asks its normal draft/exit guard after receiving this result.
+		// Windows consumes the verified download only after the process exits.
+		restartPending = true
+		cleanup = runtime.GOOS != "windows"
 	}
 
 	return UpdateResult{
@@ -507,25 +516,27 @@ func fetchLatestReleaseTag(ctx context.Context, latestURL string) (string, strin
 	return tag, loc.String(), nil
 }
 
-// releaseAssetsForPlatform 按 .github/workflows/release.yml 的产物名拼接下载地址。
-// 更新检查和下载都不再依赖 GitHub API，因此不会消耗 API 配额。
-func releaseAssetsForPlatform(tag, goos, goarch string) []ReleaseAsset {
-	var names []string
+func packageNamesForPlatform(goos, goarch string) []string {
 	switch goos {
 	case "darwin":
-		if goarch == "arm64" {
-			names = []string{"LiteRedis-macos-arm64.dmg"}
+		if goarch == "arm64" || goarch == "amd64" {
+			return []string{"LiteRedis-macos-" + goarch + ".dmg"}
 		}
 	case "linux":
 		if goarch == "amd64" {
-			names = []string{"LiteRedis-linux-amd64.tar.gz"}
+			return []string{"LiteRedis-linux-amd64.tar.gz"}
 		}
 	case "windows":
 		if goarch == "amd64" {
-			// 与发布工作流一致：优先裸 exe 实现原地替换，安装包作为手动兜底。
-			names = []string{"LiteRedis.exe", "LiteRedis-amd64-installer.exe"}
+			return []string{windowsPortable, windowsInstaller}
 		}
 	}
+	return nil
+}
+
+// Stable releases use the exact CI package names without an API request.
+func releaseAssetsForPlatform(tag, goos, goarch string) []ReleaseAsset {
+	names := packageNamesForPlatform(goos, goarch)
 	if len(names) == 0 {
 		return nil
 	}
@@ -733,75 +744,20 @@ func selectLatestRelease(releases []ReleaseInfo, includePrerelease bool) (Releas
 	return selected, selectedVersion != ""
 }
 
-func pickAsset(assets []ReleaseAsset) *ReleaseAsset {
-	return pickAssetForPlatform(assets, runtime.GOOS, runtime.GOARCH)
-}
-
-func pickAssetForPlatform(assets []ReleaseAsset, goos, goarch string) *ReleaseAsset {
-	var generic, archMatch, universal, portable *ReleaseAsset
-	for i := range assets {
-		name := strings.ToLower(assets[i].Name)
-		if !assetMatchesOS(name, goos) {
+// Stable and preview channels must select the same exact package. Never
+// substitute another architecture or switch between installed and portable.
+func pickAssetForPlatform(assets []ReleaseAsset, goos, goarch string, installed bool) *ReleaseAsset {
+	for _, name := range packageNamesForPlatform(goos, goarch) {
+		if goos == "windows" && (name == windowsInstaller) != installed {
 			continue
 		}
-		// Windows 优先选裸 exe：可以原地替换实现静默更新，NSIS 安装包作为兜底
-		if goos == "windows" && !strings.Contains(name, "installer") && portable == nil {
-			portable = &assets[i]
-		}
-		if strings.Contains(name, "universal") && universal == nil {
-			universal = &assets[i]
-		}
-		if assetMatchesArch(name, goarch) && archMatch == nil {
-			archMatch = &assets[i]
-		}
-		if !containsArchitectureToken(name) && generic == nil {
-			generic = &assets[i]
+		for i := range assets {
+			if assets[i].Name == name {
+				return &assets[i]
+			}
 		}
 	}
-	switch {
-	case goos == "windows" && portable != nil:
-		return portable
-	case universal != nil:
-		return universal
-	case archMatch != nil:
-		return archMatch
-	default:
-		return generic
-	}
-}
-
-func assetMatchesOS(name, goos string) bool {
-	switch goos {
-	case "windows":
-		return strings.HasSuffix(name, ".exe")
-	case "darwin":
-		return strings.HasSuffix(name, ".dmg")
-	case "linux":
-		return strings.HasSuffix(name, ".tar.gz")
-	}
-	return false
-}
-
-func assetMatchesArch(name, goarch string) bool {
-	switch goarch {
-	case "arm64":
-		return strings.Contains(name, "arm64") || strings.Contains(name, "aarch64")
-	case "amd64":
-		return strings.Contains(name, "amd64") || strings.Contains(name, "x86_64") || strings.Contains(name, "x64") || strings.Contains(name, "intel")
-	case "386":
-		return strings.Contains(name, "386") || strings.Contains(name, "x86")
-	default:
-		return strings.Contains(name, goarch)
-	}
-}
-
-func containsArchitectureToken(name string) bool {
-	for _, token := range []string{"arm64", "aarch64", "amd64", "x86_64", "x64", "intel", "386", "x86"} {
-		if strings.Contains(name, token) {
-			return true
-		}
-	}
-	return false
+	return nil
 }
 
 func pickChecksumAsset(assets []ReleaseAsset) *ReleaseAsset {
@@ -1061,8 +1017,6 @@ func scheduleUpdateCleanup(path string, delay time.Duration) {
 
 func openInstaller(path string) error {
 	switch runtime.GOOS {
-	case "windows":
-		return exec.Command(path).Start()
 	case "darwin":
 		return exec.Command("open", path).Start()
 	case "linux":

@@ -633,13 +633,19 @@ func (a *App) ImportKeysFromFile(connID string, overwrite bool) (config.BatchKey
 	if info.Size() > 64<<20 {
 		return config.BatchKeyResult{Message: "文件超过 64MB，请拆分后再导入"}, nil
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
+	if err != nil {
+		return config.BatchKeyResult{Message: err.Error()}, nil
+	}
+	defer file.Close()
+	// Bound the actual read too: the file may grow after Stat.
+	data, err := io.ReadAll(io.LimitReader(file, redisbackend.ExportMaxFileBytes+1))
 	if err != nil {
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
 
-	var entries []config.ExportedKey
-	if err := json.Unmarshal(data, &entries); err != nil {
+	entries, err := redisbackend.ParseExportJSON(data)
+	if err != nil {
 		return config.BatchKeyResult{Message: "不是有效的导出文件: " + err.Error()}, nil
 	}
 	if len(entries) == 0 {

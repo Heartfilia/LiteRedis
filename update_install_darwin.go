@@ -12,7 +12,7 @@ import (
 
 // installDownloadedUpdate 挂载 dmg、把 .app 复制到目标位置旁边，
 // 然后交给后台脚本：等当前进程退出后原子替换并重新打开应用。
-func installDownloadedUpdate(assetPath string, asset ReleaseAsset) (string, bool, error) {
+func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (string, bool, error) {
 	if !strings.HasSuffix(strings.ToLower(asset.Name), ".dmg") {
 		return "", false, fmt.Errorf("macOS 仅支持 dmg 更新包: %s", asset.Name)
 	}
@@ -92,10 +92,9 @@ if mv "$target" "$target.old" 2>/dev/null; then
   fi
   rm -rf "$target.old"
 else
-  rm -rf "$target"
-  mv "$staged" "$target" || exit 1
+  # Never delete the original if it could not be backed up.
+  exit 1
 fi
-xattr -dr com.apple.quarantine "$target" 2>/dev/null
 `+launch, pid, shellQuote(target), shellQuote(staged))
 }
 

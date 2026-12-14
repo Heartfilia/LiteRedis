@@ -3,7 +3,6 @@ package redis
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -92,8 +91,8 @@ func TestExportPagedJSONRoundTrip(t *testing.T) {
 	if err := ExportKeysToWriter(ctx, client, keys, "json", &out, 0); err != nil {
 		t.Fatal(err)
 	}
-	var entries []config.ExportedKey
-	if err := json.Unmarshal(out.Bytes(), &entries); err != nil {
+	entries, err := ParseExportJSON(out.Bytes())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != len(keys) {

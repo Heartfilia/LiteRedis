@@ -3,6 +3,7 @@
 ### 下载
 
 - macOS (Apple Silicon): `LiteRedis-macos-arm64.dmg`
+- macOS (Intel): `LiteRedis-macos-amd64.dmg`
 - Windows x64 安装版: `LiteRedis-amd64-installer.exe`
 - Windows x64 便携版: `LiteRedis.exe`
 - Linux x64: `LiteRedis-linux-amd64.tar.gz`
@@ -17,11 +18,7 @@
 2. 如果仍被拦截，请打开 `系统设置 -> 隐私与安全性`
 3. 在页面底部点击“仍要打开”
 
-`.dmg` 内已附带辅助脚本：
-
-`安装后不能打开运行后请同意.command`
-
-运行后会自动帮你打开 `系统设置 -> 隐私与安全性`。
+`.dmg` 内附带 `安装须知.txt`。请把应用拖到「应用程序」后再启动，以便后续应用内更新。
 
 #### Windows
 
@@ -40,4 +37,5 @@
 
 - 当前版本号来源于 GitHub Tag
 - 设置页点击当前版本号可检查是否有新版本
-- 如果检测到新版本，设置页会显示跳转到 GitHub Release 的入口
+- 发现新版后点「执行更新」。Windows 安装版需确认系统权限，便携版请放在可写目录。两者不会互相切换。
+- 旧 Intel 构建或旧 Windows 安装版若无法自动升级，请先手动覆盖安装一次。

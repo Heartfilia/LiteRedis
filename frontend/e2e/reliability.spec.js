@@ -184,6 +184,40 @@ test('mock close request defaults to cancel, traps focus and accepts only explic
   await expect.poll(() => page.evaluate(() => window.__closed)).toBe(1)
 })
 
+test('update restart can be deferred with a draft and retried without another download', async ({ page }) => {
+  await openValue(page, { string_val: 'original' })
+  await page.locator('.string-editor textarea').fill('unsaved update draft')
+  await page.evaluate(() => {
+    window.__closed = window.__updates = 0
+    window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
+      if (method === 'CheckLatestRelease') return async () => ({ need_update: true, latest: '1.2.3' })
+      if (method === 'StartUpdate') return async () => { window.__updates++; return { success: true, needs_restart: true } }
+      if (method === 'CloseApp') return async () => { window.__closed++ }
+      return target[method]
+    } })
+  })
+  await page.locator('.btn-settings').click()
+  const button = page.locator('.version-box')
+  await expect(button).toHaveText('执行更新')
+  await button.click()
+  await expect(page.getByRole('alertdialog')).toContainText('退出并重启')
+  await page.locator('.confirmation-cancel').click()
+  await expect(button).toHaveText('重启以更新')
+  await expect(page.locator('.string-editor textarea')).toHaveValue('unsaved update draft')
+  // A normal window close also applies a pending update, even after disconnect.
+  await page.evaluate(async () => {
+    const { useConnectionsStore } = await import('/src/stores/connections.js')
+    useConnectionsStore().connectedIds.clear()
+    window.__wailsMock.emit('app:close-request')
+  })
+  await expect(page.getByRole('alertdialog')).toContainText('退出并重启')
+  await page.locator('.confirmation-cancel').click()
+  expect(await page.evaluate(() => window.__closed)).toBe(0)
+  await button.click()
+  await page.locator('.confirmation-accept').click()
+  await expect.poll(() => page.evaluate(() => [window.__updates, window.__closed])).toEqual([1, 1])
+})
+
 test('quit asks for confirmation with a connected Redis even without a draft', async ({ page }) => {
   await openValue(page, { string_val: 'original' })
   await page.evaluate(() => {

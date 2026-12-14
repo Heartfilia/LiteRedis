@@ -48,12 +48,12 @@ test('local 包预览待发布日志并保留原本 local 版本标识', () => {
 })
 
 test('未知正式版本不可回退到待发布或最新版本，预览正式版也需精确匹配', () => {
-  for (const version of ['0.8.5', 'v9.9.9', '0.8', '0.8.2-beta.1', 'constructor', '__proto__']) {
+  for (const version of ['0.8.5-unknown', 'v9.9.9', '0.8', '0.8.2-beta.1', 'constructor', '__proto__']) {
     assert.equal(getLocalReleaseNotes(version), null)
     assert.equal(getLocalReleaseNotes(version, 'en'), null)
     assert.equal(validateReleaseNotes(version), false)
   }
-  assert.equal(Object.hasOwn(RELEASE_NOTES, '0.8.5'), false)
+  assert.equal(Object.hasOwn(RELEASE_NOTES, '0.8.5-unknown'), false)
 })
 
 test('历史中文字符串保持原文，缺少英文翻译时返回 null', () => {
@@ -115,6 +115,28 @@ test('CI 拒绝任何一门语言为空或缺失的条目，查询也不回退�
   } finally {
     delete RELEASE_NOTES[key]
   }
+})
+
+test('v0.8.5 has exact bilingual notes for packaging, updates and lossless JSON', () => {
+  assert.equal(validateReleaseNotes('v0.8.5'), true)
+  for (const language of ['zh', 'en']) {
+    const notes = getLocalReleaseNotes('v0.8.5', language)
+    assert.equal(notes.url, 'https://github.com/Heartfilia/LiteRedis/releases/tag/v0.8.5')
+    assert.match(notes.body, /v0\.8\.5/)
+    assert.match(notes.body, /Intel/)
+    assert.match(notes.body, /Windows x64/)
+    assert.match(notes.body, language === 'zh' ? /重启以更新/ : /Restart to update/)
+    assert.match(notes.body, /UTF-8 \/ Base64/)
+    assert.match(notes.body, /JSON/)
+    assert.doesNotMatch(RELEASE_NOTES['0.8.4'][language], /UTF-8 \/ Base64/)
+  }
+})
+
+test('system material changes are recorded in v0.8.5 without rewriting v0.8.4', () => {
+  assert.match(RELEASE_NOTES['0.8.5'].zh, /系统材质/)
+  assert.match(RELEASE_NOTES['0.8.5'].en, /system material/)
+  assert.doesNotMatch(RELEASE_NOTES['0.8.4'].zh, /系统材质/)
+  assert.doesNotMatch(RELEASE_NOTES['0.8.4'].en, /system material/)
 })
 
  test('v0.8.4 has exact bilingual release notes and passes the CI gate', () => {

@@ -72,12 +72,19 @@ jobs:
       # Browser smoke tests run locally via npm run e2e, not in release CI.
 
   # ─────────────────────────────────────────
-  # macOS ARM64 (Apple Silicon)
+  # macOS: separate native DMGs, using the same SDK for both builds
   # ─────────────────────────────────────────
-  build-macos-arm64:
-    name: Build macOS (Apple Silicon)
+  build-macos:
+    name: Build macOS (${{ matrix.cpu }})
     needs: test
     runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            cpu: arm64
+          - arch: amd64
+            cpu: x86_64
     steps:
       - uses: actions/checkout@v4
 
@@ -95,8 +102,11 @@ jobs:
       - name: Install Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
-      - name: Build
-        run: wails build -platform darwin/arm64 -clean -ldflags "-X main.AppVersion=${{ github.ref_name }}"
+      - name: Build and verify architecture
+        run: |
+          node .github/scripts/set-product-version.mjs
+          wails build -platform darwin/${{ matrix.arch }} -clean -ldflags "-X main.AppVersion=$GITHUB_REF_NAME"
+          lipo -verify_arch ${{ matrix.cpu }} build/bin/LiteRedis.app/Contents/MacOS/LiteRedis
 
       - name: Package .app → dmg
         run: |
@@ -111,12 +121,14 @@ jobs:
             -srcfolder dmg-root \
             -ov \
             -format UDZO \
-            LiteRedis-macos-arm64.dmg
+            LiteRedis-macos-${{ matrix.arch }}.dmg
+          hdiutil verify LiteRedis-macos-${{ matrix.arch }}.dmg
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-arm64
-          path: build/bin/LiteRedis-macos-arm64.dmg
+          name: macos-${{ matrix.arch }}
+          path: build/bin/LiteRedis-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
 
   # ─────────────────────────────────────────
   # Linux x64
@@ -152,7 +164,7 @@ jobs:
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
       - name: Build
-        run: wails build -platform linux/amd64 -clean -tags webkit2_41 -ldflags "-X main.AppVersion=${{ github.ref_name }}"
+        run: wails build -platform linux/amd64 -clean -tags webkit2_41 -ldflags "-X main.AppVersion=$GITHUB_REF_NAME"
 
       - name: Package → tar.gz
         run: |
@@ -163,6 +175,7 @@ jobs:
         with:
           name: linux-amd64
           path: build/bin/LiteRedis-linux-amd64.tar.gz
+          if-no-files-found: error
 
   # ─────────────────────────────────────────
   # Windows x64
@@ -188,12 +201,35 @@ jobs:
       - name: Install Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
-      - name: Build
-        run: wails build -platform windows/amd64 -nsis -clean -ldflags "-X main.AppVersion=${{ github.ref_name }}"
+      - name: Prepare NSIS and Windows version resources
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS"
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (!(Test-Path "$nsis\makensis.exe")) {
+              choco install nsis -y --no-progress
+              if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+            }
+            if (!(Test-Path "$nsis\makensis.exe")) { throw 'Missing makensis' }
+            $nsis >> $env:GITHUB_PATH
+          }
+          node .github/scripts/set-product-version.mjs
+
+      - name: Build portable EXE and installer
+        run: wails build -platform windows/amd64 -nsis -clean -ldflags "-X main.AppVersion=$env:GITHUB_REF_NAME"
+
+      - name: Verify installed path detection and portable update handoff
+        run: go test -count=1 -timeout 90s -run '^TestWindows' .
+
+      - name: Check installation, upgrade and uninstall in a temporary directory
+        timeout-minutes: 5
+        env:
+          LR_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./.github/scripts/test-windows-package.ps1
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-amd64
+          if-no-files-found: error
           path: |
             build/bin/LiteRedis.exe
             build/bin/LiteRedis-amd64-installer.exe
@@ -203,33 +239,41 @@ jobs:
   # ─────────────────────────────────────────
   release:
     name: Create GitHub Release
-    needs: [build-macos-arm64, build-linux-amd64, build-windows]
+    needs: [build-macos, build-linux-amd64, build-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
-      - name: List artifacts
-        run: find artifacts -type f
-
-      - name: Generate SHA-256 checksums
+      - name: Require all five downloads and verify SHA-256 manifest
+        working-directory: artifacts
         run: |
-          find artifacts -mindepth 2 -type f -print0 \
-            | sort -z \
-            | xargs -0 sha256sum \
-            | sed -E 's#  artifacts/[^/]+/#  #' \
-            > artifacts/SHA256SUMS
+          packages=(LiteRedis-macos-arm64.dmg LiteRedis-macos-amd64.dmg LiteRedis-linux-amd64.tar.gz LiteRedis-amd64-installer.exe LiteRedis.exe)
+          for file in "${packages[@]}"; do
+            test -s "$file" || { echo "Missing or empty: $file"; exit 1; }
+          done
+          sha256sum "${packages[@]}" > SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           name: "LiteRedis ${{ github.ref_name }}"
+          fail_on_unmatched_files: true
+          body: |
+            - macOS Apple Silicon: `LiteRedis-macos-arm64.dmg`
+            - macOS Intel: `LiteRedis-macos-amd64.dmg`
+            - Windows x64 安装版 / Installer: `LiteRedis-amd64-installer.exe`
+            - Windows x64 便携版 / Portable: `LiteRedis.exe`
+            - Linux x64: `LiteRedis-linux-amd64.tar.gz`
           generate_release_notes: true
           files: |
-            artifacts/macos-arm64/LiteRedis-macos-arm64.dmg
-            artifacts/linux-amd64/LiteRedis-linux-amd64.tar.gz
-            artifacts/windows-amd64/LiteRedis.exe
-            artifacts/windows-amd64/LiteRedis-amd64-installer.exe
+            artifacts/LiteRedis-macos-arm64.dmg
+            artifacts/LiteRedis-macos-amd64.dmg
+            artifacts/LiteRedis-linux-amd64.tar.gz
+            artifacts/LiteRedis.exe
+            artifacts/LiteRedis-amd64-installer.exe
             artifacts/SHA256SUMS

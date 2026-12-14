@@ -12,7 +12,7 @@ export const useUpdateStore = defineStore('update', {
   state: () => ({
     checking: false,
     updating: false,
-    // download / verify / install / restart
+    // download / verify / install / restart / ready
     stage: 'download',
     percent: 0,
     hasUpdate: false,
@@ -23,8 +23,9 @@ export const useUpdateStore = defineStore('update', {
   }),
 
   getters: {
-    // 已安装完成、等待应用自行退出重启的阶段
+    // An update helper is waiting for the application to exit.
     restarting: (state) => state.updating && state.stage === 'restart',
+    readyToRestart: (state) => state.stage === 'ready',
   },
 
   actions: {
@@ -73,9 +74,21 @@ export const useUpdateStore = defineStore('update', {
       }
     },
 
-    // 版本按钮的唯一入口：有更新就安装，否则检查；检查/更新进行中直接忽略
+    deferRestart() {
+      if (!this.restarting) return
+      this.stage = 'ready'
+      this.updating = false
+      this.setMessage(t('settings.restartDeferred'))
+    },
+
     async runPrimaryAction() {
       if (this.checking || this.updating) return
+      if (this.readyToRestart) {
+        this.updating = true
+        this.stage = 'restart'
+        this.setMessage(t('settings.updateRestarting'))
+        return
+      }
       if (this.hasUpdate) {
         await this.install()
         return
@@ -85,7 +98,7 @@ export const useUpdateStore = defineStore('update', {
 
     // silent：打开设置面板时的自动检查，只更新状态不弹任何提示（失败也静默）
     async check({ silent = false } = {}) {
-      if (this.checking || this.updating) return
+      if (this.checking || this.updating || this.readyToRestart) return
       this.checking = true
       if (!silent) this.clearMessage()
       try {
@@ -112,7 +125,7 @@ export const useUpdateStore = defineStore('update', {
     },
 
     async install() {
-      if (this.updating) return
+      if (this.updating || this.readyToRestart) return
       this.ensureListener()
       this.checking = false
       this.updating = true

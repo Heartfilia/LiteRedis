@@ -387,14 +387,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background:
-    radial-gradient(circle at top right, rgba(219, 234, 254, 0.24), transparent 28%),
-    linear-gradient(180deg, rgba(248, 250, 252, 0.4), rgba(255, 255, 255, 0.94) 14%, #ffffff 40%);
-}
-.key-editor.theme-dark {
-  background:
-    radial-gradient(circle at top right, rgba(37, 99, 235, 0.08), transparent 18%),
-    linear-gradient(180deg, rgba(15, 23, 42, 0.99), rgba(11, 18, 32, 0.995) 26%, rgba(2, 6, 23, 0.995) 52%);
+  background: var(--app-panel-bg, var(--surface-raised));
 }
 .empty-state {
   flex: 1;

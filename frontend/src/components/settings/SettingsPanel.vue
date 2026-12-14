@@ -525,10 +525,10 @@
         <button
           class="version-box"
           :disabled="updateStore.checking || updateStore.updating"
-          :title="updateStore.hasUpdate ? t('settings.updateNow') : t('settings.checkUpdate')"
+          :title="updateStore.readyToRestart ? t('settings.restartUpdate') : updateStore.hasUpdate ? t('settings.updateNow') : t('settings.checkUpdate')"
           @click="handleVersionClick"
         >
-          {{ updateStore.updating
+          {{ updateStore.readyToRestart ? t('settings.restartUpdate') : updateStore.updating
             ? (updateStore.restarting ? t('settings.updateRestarting') : `${t('settings.updating')} ${updateStore.percent}%`)
             : (updateStore.checking
               ? t('settings.checkingUpdate')
@@ -1111,7 +1111,8 @@ function openGitHub() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(248,250,252,0.94) 100%);
+  background: var(--surface-base);
+  color: var(--surface-text);
   overflow: hidden;
   /* 避免误触 ctrl+A 把整个设置面板文字选中（输入框单独放开） */
   user-select: none;
@@ -1129,11 +1130,12 @@ function openGitHub() {
   align-items: center;
   justify-content: space-between;
   padding: 18px 20px 16px;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+  border-bottom: 1px solid var(--surface-border);
+  flex-shrink: 0;
   font-weight: 600;
   font-size: 14px;
   color: #111827;
-  background: linear-gradient(180deg, rgba(255,255,255,0.92), rgba(247,250,252,0.88));
+  background: var(--surface-raised);
 }
 .settings-title-trigger {
   cursor: pointer;
@@ -1191,8 +1193,8 @@ function openGitHub() {
   text-overflow: ellipsis;
 }
 .btn-close {
-  background: rgba(255,255,255,0.76);
-  border: 1px solid rgba(226,232,240,0.9);
+  background: var(--surface-chrome);
+  border: 1px solid var(--surface-border);
   border-radius: var(--radius-pill);
   font-size: 14px;
   cursor: pointer;
@@ -1203,7 +1205,7 @@ function openGitHub() {
   line-height: 1.4;
   transition: color var(--motion-fast), border-color var(--motion-fast), background var(--motion-fast), transform var(--motion-fast);
 }
-.btn-close:hover { color: #dc2626; border-color: #fca5a5; background: #fff1f2; transform: translateY(-1px); }
+.btn-close:hover { color: var(--surface-text); border-color: #94a3b8; background: var(--surface-inset); }
 
 .settings-body,
 .settings-subpage-body {
@@ -1218,15 +1220,11 @@ function openGitHub() {
   align-items: center;
   font-size: 11px;
   font-weight: 700;
-  color: #94a3b8;
+  color: var(--surface-muted);
   text-transform: uppercase;
   letter-spacing: 0.9px;
   margin-bottom: 12px;
-  padding: 5px 10px;
-  border-radius: var(--radius-pill);
-  background: rgba(255,255,255,0.72);
-  border: 1px solid rgba(226,232,240,0.86);
-  box-shadow: 0 4px 12px rgba(148, 163, 184, 0.06);
+  padding: 5px 2px;
 }
 .section-title.mt { margin-top: 24px; }
 .third-party-import-hint { margin: 0 0 12px; }
@@ -1239,10 +1237,9 @@ function openGitHub() {
 .shortcut-group {
   padding: 12px 14px 4px;
   margin-bottom: 12px;
-  border: 1px solid rgba(226, 232, 240, 0.88);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: 0 6px 18px rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-raised);
 }
 .shortcut-group:last-child { margin-bottom: 0; }
 .shortcut-group-title { margin: 0 0 6px; }
@@ -1253,7 +1250,7 @@ function openGitHub() {
   align-items: baseline;
   gap: 12px;
   padding: 9px 0;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.88);
+  border-bottom: 1px solid var(--surface-divider);
 }
 .shortcut-row:last-child { border-bottom: none; }
 .shortcut-keys { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
@@ -1273,11 +1270,10 @@ function openGitHub() {
   .shortcut-row { grid-template-columns: 1fr; gap: 6px; }
 }
 .settings-panel.theme-dark .shortcut-group {
-  border-color: rgba(51, 65, 85, 0.88);
-  background: rgba(15, 23, 42, 0.72);
-  box-shadow: 0 8px 18px rgba(2, 6, 23, 0.18);
+  border-color: var(--surface-border);
+  background: var(--surface-raised);
 }
-.settings-panel.theme-dark .shortcut-row { border-bottom-color: rgba(51, 65, 85, 0.88); }
+.settings-panel.theme-dark .shortcut-row { border-bottom-color: var(--surface-divider); }
 .settings-panel.theme-dark .shortcut-keys kbd { background: #1e293b; color: #e2e8f0; border-color: #475569; }
 .settings-panel.theme-dark .shortcut-row dd { color: #cbd5e1; }
 .proxy-url-wrap { width: 320px; max-width: 58%; }
@@ -1291,10 +1287,9 @@ function openGitHub() {
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  border: 1px solid rgba(226, 232, 240, 0.88);
-  border-radius: 16px;
-  background: rgba(255,255,255,0.72);
-  box-shadow: 0 6px 18px rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-raised);
   gap: 16px;
   margin-bottom: 10px;
 }
@@ -1311,7 +1306,7 @@ function openGitHub() {
 .label-hint {
   display: block;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--surface-muted);
   margin-top: 3px;
   line-height: 1.45;
 }
@@ -1335,12 +1330,13 @@ function openGitHub() {
 .input-unit input {
   width: 80px;
   padding: 7px 10px;
-  border: 1px solid rgba(203, 213, 225, 0.96);
-  border-radius: var(--radius-lg);
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-md);
   font-size: 13px;
   text-align: right;
   outline: none;
-  background: rgba(255,255,255,0.94);
+  background: var(--surface-chrome);
+  color: var(--surface-text);
   transition: border-color var(--motion-base), box-shadow var(--motion-base), background var(--motion-base);
 }
 .text-input {
@@ -1417,7 +1413,8 @@ function openGitHub() {
   word-break: break-all;
   line-height: 1.5;
 }
-.input-unit input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.15); }
+.input-unit input:focus:not(.input-invalid),
+.local-api-port:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.15); }
 .unit {
   font-size: 12px;
   color: #6b7280;
@@ -1430,12 +1427,12 @@ function openGitHub() {
 }
 .lang-select {
   padding: 7px 10px;
-  border: 1px solid rgba(203, 213, 225, 0.96);
-  border-radius: var(--radius-lg);
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-md);
   font-size: 13px;
   outline: none;
-  background: rgba(255,255,255,0.94);
-  color: #1f2937;
+  background: var(--surface-chrome);
+  color: var(--surface-text);
   cursor: pointer;
 }
 .lang-select:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.15); }
@@ -1446,8 +1443,8 @@ function openGitHub() {
   align-items: center;
   justify-content: space-between;
   padding: 14px 20px;
-  border-top: 1px solid rgba(226, 232, 240, 0.82);
-  background: linear-gradient(180deg, rgba(255,255,255,0.88), rgba(246,249,252,0.96));
+  border-top: 1px solid var(--surface-border);
+  background: var(--surface-chrome);
 }
 .footer-status {
   display: flex;
@@ -1501,9 +1498,9 @@ function openGitHub() {
   font-size: 11px;
   color: #64748b;
   white-space: nowrap;
-  background: rgba(255,255,255,0.72);
-  border: 1px solid rgba(226,232,240,0.92);
-  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
   padding: 6px 10px;
   transition: color var(--motion-fast), background var(--motion-fast), border-color var(--motion-fast), box-shadow var(--motion-fast);
@@ -1518,10 +1515,10 @@ function openGitHub() {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px;
   padding: 6px 18px;
-  background: #3b82f6;
+  background: #2563eb;
   color: white;
   border: none;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
@@ -1529,7 +1526,7 @@ function openGitHub() {
   box-sizing: border-box;
   transition: background var(--motion-base);
 }
-.btn-save:hover { background: #2563eb; }
+.btn-save:hover { background: #1d4ed8; }
 .btn-save:disabled { background: #93c5fd; cursor: not-allowed; }
 .btn-save.success-flash {
   background: linear-gradient(135deg, rgba(34, 197, 94, 0.96), rgba(22, 163, 74, 0.96));
@@ -1547,10 +1544,10 @@ function openGitHub() {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px;
   padding: 6px 14px;
-  background: #fff;
-  color: #374151;
-  border: 1px solid #d1d5db;
-  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--surface-text);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
@@ -1563,7 +1560,7 @@ function openGitHub() {
   color: #374151;
   background: rgba(255, 255, 255, 0.92);
   border-color: rgba(203, 213, 225, 0.98);
-  box-shadow: 0 8px 18px rgba(148, 163, 184, 0.12);
+  box-shadow: var(--shadow-sm);
 }
 .version-box:disabled {
   opacity: 0.65;
@@ -1573,10 +1570,10 @@ function openGitHub() {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px;
   padding: 6px 14px;
-  background: #fff;
-  color: #374151;
-  border: 1px solid #d1d5db;
-  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--surface-text);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-size: 13px;
   line-height: 1;
@@ -1686,18 +1683,19 @@ function openGitHub() {
   }
 }
 .settings-panel.theme-dark {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.985) 0%, rgba(11, 18, 32, 0.995) 100%);
+  color-scheme: dark;
+  background: var(--surface-base);
 }
 
 .settings-panel.theme-dark .settings-header {
-  border-bottom-color: rgba(51, 65, 85, 0.9);
-  color: #e2e8f0;
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.92));
+  border-bottom-color: var(--surface-border);
+  color: var(--surface-text);
+  background: var(--surface-raised);
 }
 .settings-panel.theme-dark .btn-subpage-back {
-  background: rgba(15, 23, 42, 0.92);
-  border-color: rgba(71, 85, 105, 0.96);
-  color: #cbd5e1;
+  background: var(--surface-chrome);
+  border-color: var(--surface-border);
+  color: var(--surface-text);
 }
 .settings-panel.theme-dark .btn-subpage-back:hover {
   background: rgba(30, 41, 59, 0.96);
@@ -1712,22 +1710,18 @@ function openGitHub() {
 }
 
 .settings-panel.theme-dark .btn-close {
-  background: rgba(15, 23, 42, 0.9);
-  border-color: rgba(71, 85, 105, 0.96);
-  color: #94a3b8;
+  background: var(--surface-chrome);
+  border-color: var(--surface-border);
+  color: var(--surface-muted);
 }
 
 .settings-panel.theme-dark .section-title {
-  color: #94a3b8;
-  background: rgba(30, 41, 59, 0.92);
-  border-color: rgba(51, 65, 85, 0.9);
-  box-shadow: none;
+  color: var(--surface-muted);
 }
 
 .settings-panel.theme-dark .setting-item {
-  border-color: rgba(51, 65, 85, 0.88);
-  background: rgba(15, 23, 42, 0.72);
-  box-shadow: 0 8px 18px rgba(2, 6, 23, 0.18);
+  border-color: var(--surface-border);
+  background: var(--surface-raised);
 }
 
 .settings-panel.theme-dark .local-api-block {
@@ -1755,15 +1749,15 @@ function openGitHub() {
 .settings-panel.theme-dark .label-hint,
 .settings-panel.theme-dark .unit,
 .settings-panel.theme-dark .input-range-hint {
-  color: #94a3b8;
+  color: var(--surface-muted);
 }
 
 .settings-panel.theme-dark .input-unit input,
 .settings-panel.theme-dark .lang-select,
 .settings-panel.theme-dark .text-input {
-  border-color: rgba(71, 85, 105, 0.96);
-  background: rgba(15, 23, 42, 0.94);
-  color: #e2e8f0;
+  border-color: #475569;
+  background: var(--surface-inset);
+  color: var(--surface-text);
 }
 .settings-panel.theme-dark .input-unit input.input-invalid {
   border-color: rgba(248, 113, 113, 0.9);
@@ -1775,8 +1769,8 @@ function openGitHub() {
 }
 
 .settings-panel.theme-dark .settings-footer {
-  border-top-color: rgba(51, 65, 85, 0.88);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.98));
+  border-top-color: var(--surface-border);
+  background: var(--surface-chrome);
 }
 
 .settings-panel.theme-dark .version-box {
@@ -1789,20 +1783,32 @@ function openGitHub() {
   color: #e2e8f0;
   background: rgba(30, 41, 59, 0.96);
   border-color: rgba(96, 165, 250, 0.4);
-  box-shadow: 0 10px 20px rgba(2, 6, 23, 0.28);
+  box-shadow: var(--surface-panel-shadow);
 }
 
 .settings-panel.theme-dark .btn-cancel,
 .settings-panel.theme-dark .btn-close-modal {
-  background: rgba(15, 23, 42, 0.94);
-  color: #cbd5e1;
-  border-color: rgba(71, 85, 105, 0.96);
+  background: var(--surface-raised);
+  color: var(--surface-text);
+  border-color: var(--surface-border);
 }
 
 .settings-panel.theme-dark .btn-cancel:hover,
 .settings-panel.theme-dark .btn-close-modal:hover {
   background: rgba(30, 41, 59, 0.96);
   border-color: #60a5fa;
+}
+
+
+.settings-panel.theme-dark .input-unit input:focus:not(.input-invalid),
+.settings-panel.theme-dark .lang-select:focus {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.2);
+}
+.settings-panel.theme-dark .btn-close:hover {
+  color: var(--surface-text);
+  border-color: #64748b;
+  background: var(--surface-inset);
 }
 
 

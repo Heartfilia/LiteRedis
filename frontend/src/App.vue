@@ -67,6 +67,7 @@ import SettingsModal from './components/settings/SettingsModal.vue'
 import DiagnosticsModal from './components/settings/DiagnosticsModal.vue'
 import { useConnectionsStore } from './stores/connections.js'
 import { useSettingsStore } from './stores/settings.js'
+import { useUpdateStore } from './stores/update.js'
 import { useWorkspaceStore } from './stores/workspace.js'
 import { getAppVersion, getReleaseNotes, markVersionSeen, completeOnboarding, closeApp, frontendReady } from './api/wails.js'
 import { EventsOn } from '../wailsjs/runtime/runtime.js'
@@ -80,6 +81,7 @@ import { getLocalReleaseNotes } from './utils/releaseNotes.js'
 
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
+const updateStore = useUpdateStore()
 const workspaceStore = useWorkspaceStore()
 const { t, lang } = useI18n()
 async function acknowledgeUnknown(scope) {
@@ -94,22 +96,40 @@ async function requestCloseApp() {
   try {
     // Saved connection profiles and the active tab do not imply a live Redis.
     // Keep in-flight saves protected even if heartbeat marked it disconnected.
-    if (connectionsStore.connectedIds.size === 0 && !hasSavingEdits()) {
-      await closeApp()
-      return
-    }
+    const applyingUpdate = updateStore.restarting || updateStore.readyToRestart
     const dirty = hasUnsavedEdits()
+    if (connectionsStore.connectedIds.size === 0 && !hasSavingEdits() && !(applyingUpdate && dirty)) {
+      await closeApp()
+      return true
+    }
     const message = t(dirty ? 'reliability.quitDraftDescription' : 'reliability.quitDescription')
     const dialog = {
-      title: t('reliability.quitConfirm'),
+      title: t(applyingUpdate ? 'settings.restartConfirm' : 'reliability.quitConfirm'),
       acceptLabel: t(dirty ? 'reliability.discardAndQuit' : 'reliability.quitAction'),
       cancelLabel: t('reliability.keepWorking'),
       kind: 'quit',
       danger: dirty,
     }
-    if (await confirmDiscardEdits({ alwaysConfirm: true, message, dialog })) await closeApp()
+    if (await confirmDiscardEdits({ alwaysConfirm: true, message, dialog })) {
+      await closeApp()
+      return true
+    }
   } finally { closeRequested = false }
 }
+// The settings panel can close during download. Keep its restart guard here,
+// where normal quit requests and in-flight editor saves are also handled.
+watch(() => updateStore.restarting, async (restarting) => {
+  if (!restarting) return
+  let approved = false
+  try {
+    approved = await requestCloseApp()
+  } catch (error) {
+    updateStore.deferRestart()
+    updateStore.setMessage(error?.message || t('settings.restartFailed'), false)
+    return
+  }
+  if (!approved) updateStore.deferRestart()
+})
 function requestCloseKey() {
   if (closeRequested || confirmation.value) return
   void workspaceStore.closeCurrentKey()
@@ -300,33 +320,25 @@ body { font-family: 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe 
   --app-panel-radius: 12px;
   --app-text: #0f172a;
   --app-muted: #64748b;
-  --app-panel-border: rgba(214, 224, 236, 0.9);
-  --app-panel-bg: rgba(255, 255, 255, 0.92);
-  --app-sidebar-bg: linear-gradient(180deg, rgba(244, 248, 252, 0.98), rgba(236, 242, 249, 0.98));
+  --app-panel-border: var(--surface-border);
+  --app-panel-bg: var(--surface-raised);
+  --app-sidebar-bg: var(--surface-chrome);
   position: relative;
   display: flex;
   height: 100vh;
   min-width: 1220px;
   min-height: 720px;
   overflow: hidden;
-  background:
-    radial-gradient(circle at top left, rgba(226, 239, 255, 0.72), transparent 34%),
-    radial-gradient(circle at right 18%, rgba(215, 244, 236, 0.55), transparent 28%),
-    linear-gradient(180deg, #f7fafc 0%, #eef3f9 100%);
+  background: var(--surface-base);
   color: var(--app-text);
 }
 .app-layout.theme-dark {
   --app-text: #e2e8f0;
   --app-muted: #a8b6c9;
-  --app-panel-border: rgba(51, 65, 85, 0.92);
-  --app-panel-bg: rgba(15, 23, 42, 0.985);
-  --app-sidebar-bg:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.1), transparent 26%),
-    linear-gradient(180deg, rgba(15, 23, 42, 0.995), rgba(11, 18, 32, 0.995));
-  background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.18), transparent 28%),
-    radial-gradient(circle at right 18%, rgba(20, 184, 166, 0.12), transparent 24%),
-    linear-gradient(180deg, #0b1220 0%, #0f172a 100%);
+  --app-panel-border: var(--surface-border);
+  --app-panel-bg: var(--surface-raised);
+  --app-sidebar-bg: var(--surface-chrome);
+  background: var(--surface-base);
 }
 /* 极客主题：暗色为底，整站色相转到磷光绿，配等宽字体 + CRT 扫描线 */
 html.skin-geek {

@@ -149,8 +149,7 @@ function startResize(e) {
   border: 1px solid var(--app-panel-border);
   border-radius: var(--app-panel-radius);
   background: var(--app-panel-bg);
-  box-shadow: 0 14px 30px rgba(148, 163, 184, 0.16);
-  backdrop-filter: blur(14px);
+  box-shadow: var(--surface-panel-shadow);
 }
 .resizer {
   width: 2px;
@@ -178,8 +177,7 @@ function startResize(e) {
   border: 1px solid var(--app-panel-border);
   border-radius: var(--app-panel-radius);
   background: var(--app-panel-bg);
-  box-shadow: 0 18px 36px rgba(148, 163, 184, 0.14);
-  backdrop-filter: blur(14px);
+  box-shadow: var(--surface-panel-shadow);
 }
 .editor-watermark-layer {
   position: absolute;
@@ -211,16 +209,16 @@ function startResize(e) {
 .main-content.theme-dark .key-tree-panel,
 .main-content.theme-dark .key-editor-panel {
   backdrop-filter: none;
-  box-shadow: 0 14px 30px rgba(2, 6, 23, 0.28);
+  box-shadow: var(--surface-panel-shadow);
 }
 
 .main-content.theme-dark .key-tree-panel {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.985), rgba(11, 18, 32, 0.995));
-  border-color: rgba(51, 65, 85, 0.92);
+  background: var(--app-panel-bg);
+  border-color: var(--app-panel-border);
 }
 
 .main-content.theme-dark .key-editor-panel {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.99), rgba(2, 6, 23, 0.995));
-  border-color: rgba(51, 65, 85, 0.92);
+  background: var(--app-panel-bg);
+  border-color: var(--app-panel-border);
 }
 </style>

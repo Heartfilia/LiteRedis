@@ -29,10 +29,33 @@ const RELEASE_084_NOTES = {
 `,
 }
 
-// 本地工程包预览当前准备发布的说明；下一轮开发再创建独立待发布条目。
-export const PENDING_RELEASE_NOTES = { ...RELEASE_084_NOTES }
+const RELEASE_085_NOTES = {
+  zh: `## v0.8.5 更新内容（相较 v0.8.4）
+* macOS 新增 Intel 安装包，应用内更新按当前架构选择 Intel 或 Apple Silicon 版本
+* Windows x64 同时提供安装版和便携版。点击「执行更新」后，安装版在原目录升级（需确认系统权限），便携版只替换自身
+* 更新重启前会检查未保存的草稿，保存期间不会强制退出。暂缓退出后可点「重启以更新」，无需重新下载
+* 设置页与主界面统一为低饱和系统材质：细边框、轻阴影与清晰的表单层次，简化分区装饰并提升提示文字对比度，适配浅色和深色主题；原有设置布局与操作保持不变
+* JSON 导入导出升级为带版本的无损格式：键名、Hash / Stream 字段、集合成员和值使用明确的 UTF-8 / Base64 编码，保留任意字节，继续兼容旧版 JSON 数组导入；新版文件需使用支持此格式的 LiteRedis 导入
+* 导入前校验整个文件，拒绝错误编码、重复键或字段、无效 Unicode 和超限数据，格式错误不会开始写入；命令导出补齐二进制字节转义。原有容量限制、跳过已有 key 及非一致性快照边界不变
+`,
+  en: `## What’s new in v0.8.5 (since v0.8.4)
+* Intel Macs now have a dedicated installer. In-app updates select the Intel or Apple Silicon package matching the running app
+* Windows x64 offers both an installer and a portable app. In-app updates upgrade the installed copy in its original folder with a Windows permission prompt, or replace only the portable executable
+* LiteRedis checks for unsaved drafts before restarting and won't quit while saving. If you postpone quitting, choose Restart to update without downloading again
+* Settings and the main workspace share a calmer system material with subtle borders, lighter shadows and clear form surfaces. Section decoration is simplified and hint contrast improved in light and dark themes, with existing settings layout and behavior preserved
+* JSON import/export uses a versioned lossless format with explicit UTF-8 / Base64 encoding for keys, Hash / Stream fields, collection members and values. Legacy JSON arrays remain importable; new files require a LiteRedis version supporting this format
+* The entire import file is validated before writing, rejecting malformed encodings, duplicate keys or fields, invalid Unicode and oversized data. Command exports escape binary bytes. Existing capacity limits, skip-existing behavior and non-snapshot limitations remain unchanged
+`,
+}
+
+// 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。
+export const PENDING_RELEASE_NOTES = {
+  zh: '## 待发布更新\n暂无新的待发布内容。',
+  en: '## Pending changes\nNo pending changes yet.',
+}
 
 export const RELEASE_NOTES = {
+  '0.8.5': RELEASE_085_NOTES,
   '0.8.4': RELEASE_084_NOTES,
   '0.7.0': `## 连接与标签
 * 新增顶部连接标签栏：多个连接并排切换，可拖拽排序、中键关闭，每个连接保留自己的浏览状态（默认关闭，在 设置 → 其他设置 里开启）

@@ -9,6 +9,8 @@ import (
 	"syscall"
 )
 
+func isWindowsInstallation() (bool, error) { return false, nil }
+
 // shellQuote 把任意字符串安全地包成 POSIX shell 单引号字面量
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
