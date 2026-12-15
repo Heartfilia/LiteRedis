@@ -699,6 +699,7 @@ onBeforeUnmount(() => {
 })
 
 function syncFromStore() {
+  form.revision = settingsStore.revision
   form.keyScanCount = normalizeCountValue(settingsStore.keyScanCount)
   form.hashLoadCount = normalizeCountValue(settingsStore.hashLoadCount)
   form.listLoadCount = normalizeCountValue(settingsStore.listLoadCount)
@@ -875,8 +876,11 @@ async function doSave() {
     const result = await settingsStore.save({ ...form })
     ok.value = result.success
     msg.value = result.success ? t('settings.saveOk') : (result.message || t('settings.saveErr'))
+    if (result.success || result.code === 'settings_saved_api_failed') {
+      form.revision++
+      setLanguage(settingsStore.language)
+    }
     if (result.success) {
-      setLanguage(form.language)
       triggerSaveFlash()
       await refreshLocalAPIInfo()
       refreshLocalAPIRuntime()

@@ -1,6 +1,100 @@
 # LiteRedis 项目交接说明
 
-最后更新：2026-11-25
+最后更新：2026-12-15（接手后本地整合；Windows 原生双开待验收）
+
+## 当前进度：五项增量已整合，准备验证 main CI
+
+基线 `b517e8d`，分支 `main`。用户已确认目标版本 `v0.8.5`，本次授权提交并推送 main 以查看 CI，后续发布操作待确认。先读 `AGENTS.md` 和 `ACCEPTANCE.md` 顶部本轮记录；下方原始交接中的「尚未运行」和「待补说明」仅反映接手前状态。
+
+### 接手后修复与复核
+
+- 写入安全：改名、删除在草稿确认前固定连接、DB、Key 与选择序号，复核上下文和切库状态。改名防重复提交、清理请求、忽略旧响应，就地更新搜索会话并保留分页。回归覆盖 RENAMENX 冲突与 TTL、无效 TTL 零请求、缺失 Key、重复 PERSIST 和未知写结果禁止重试。List 重复值按原索引删除，Hash 搜索与汇总同步，迁移取消、短 TTL 和目标文件保护测试已跑。
+- 共享配置：存储读改写共用 sidecar 短锁。补两个独立目录的子进程并发测试和锁超时/异常退出测试。活动连接分别记默认 DB 与会话 DB，元数据变更保持当前 DB；传输变更、删除和默认 DB 变更时使旧请求及缓存失效，防止重连恢复旧目标。断连时保留草稿，涉及配置变化的重连、退出需确认。修复本地 API 端口占用时配置已保存但表单版本落后的问题。
+- TTL 与筛选：确认后重新计算本地指定时间；批量写入前重新核实选区、筛选、只读、环境及请求代次。MEMORY 被拒绝仍保留长度，不能吞掉同一 pipeline 的后续传输错误。补充生产确认、只读、暗色和中英文 UI 验证。
+- 对比：保持独立 DB 只读访问；Stream 同一消息字段稳定排序，测试覆盖多字段、重复字段拒绝和消息加字段的数量预算。对比不保证原子快照。
+- `frontend/wailsjs/go/` 已刷新，`frontend/src/changelog.js` 已将本轮功能并入 `0.8.5` 中英文说明，覆盖自 `v0.8.4` 以来的变化。推送前校验命令：`node frontend/scripts/check-release-notes.mjs v0.8.5`。
+
+### 下一步
+
+当前主机 macOS arm64。Go 全量 489 通过、5 项需真实 Redis 的测试跳过，race、vet、前端 174 项单测、lint、Vite 构建通过。Playwright 全量 119 通过、5 项隐藏的收藏界面用例跳过，0 失败。macOS arm64 与 Windows x64 桌面程序均已编译到临时目录。详细验收记录、跳过原因及 Windows PowerShell 复验方式见 `ACCEPTANCE.md`。`.github/workflows/ci.yml` 新增 Windows 配置锁任务，仅本地编辑，尚未远程执行。
+
+优先在隔离 Windows 测试账户执行原生 `LockFileEx` 回归，再做同一用户的安装版和便携版 WebView2 双开验收；两边都应是实现新锁协议的版本。其余待验证项：原生日期控件和导出确认对话框，真实 Redis 兼容性需另行授权。不要用交叉编译、浏览器 mock 或旧测试包替代原生结果。
+
+## 原始交接：2026-12-15 接手前快照
+
+**接手先读本节和 `AGENTS.md`。** 以下 2026-11-25 及更早记录只代表历史阶段，不代表当前构建、测试结果或发布授权。用户要求按优先级本地开发，随后要求先落盘、换 agent 接手。接手时先验证现有实现，不要从头重做或另开远期功能。
+
+### 1. 工作区与边界
+
+- 仓库为 LiteRedis 桌面客户端，Go + Wails v2，前端 Vue 3 / Pinia / Vite。分支 `main`，本轮开始时工作区干净，基线 `b517e8d`，当时与 `origin/main` 一致。所有本轮变更都在**当前本地工作区**，未提交、未推送。新克隆仓库不会带上这些变更。
+- 先执行 `pwd`、`git status --short --branch --untracked-files=all`、`git log -1 --oneline`、`git diff --stat`、`git diff --check`。**不要 reset、clean、覆盖或只搬运 git diff**：新增的 Go 接口、文件锁、Vue 组件和多项测试还是未跟踪文件。以接手时的实际文件为准。
+- 硬约束：Windows 同一用户的安装版与便携版必须能同时打开并共享配置。不要改成单实例、整段会话持锁或两份互不相干的配置。两个进程的当前 DB、编辑草稿及运行中服务不能互相接管。旧版若未实现锁协议，不承诺能阻止其覆盖写入。
+- 仅本地开发和验证，不连接用户的真实服务、不读写真实用户配置、不替换已安装应用。没有提交、推送、打 tag、发布或定版本的授权。Sentinel、Stream 消费组、历史记录扩展、全库扫描后批量修改不在本轮。
+
+### 2. 五项目标与已落盘实现
+
+下列“已写”不等于“已验收”。优先保证写入安全、已编辑内容不丢失、请求不串连接或 DB；沿用只读、生产确认、草稿保护和结果不确定时禁止重试的机制。
+
+| 目标 | 已写入工作区的行为 | 接手入口（相对仓库根目录） |
+| --- | --- | --- |
+| ① 操作可靠性与迁移 | 单 Key 改名改用 `RENAMENX`，冲突拒绝覆盖；创建、单个和批量 TTL 只允许 `-1` 或正整数秒。List 按原索引及原值校验后删除，搜索缺索引时禁删；Hash 搜索、编辑、删除、计算同步。迁移与回导预检见下。 | `backend/redis/keys.go`、`list_remove.go`（根及 `backend/redis/`）、`frontend/src/components/editor/{KeyEditor,ListEditor,HashEditor}.vue`、`frontend/src/components/keys/CreateKeyButton.vue`、`frontend/src/api/wails.js` |
+| ② 安装版与便携版共享配置 | 同目录稳定 `.lock` 文件，Windows `LockFileEx` / Unix `flock`，短锁内重读、修改和保存；连接及 SSH 配置用 `updated_at`，设置用 `revision` 判旧。前端窗口获焦重读，`SyncConnections` / `ReconcileConnection` 处理运行中的连接。**这部分最后接入，优先复核。** | `backend/config/store_lock*.go`、`store.go`、`ssh_profiles.go`、导入/历史相关文件；根及 `backend/redis/` 的 `config_sync.go`；`frontend/src/App.vue`、`stores/{connections,settings,sshProfiles}.js`、`utils/configSync.js`、连接/SSH/设置表单 |
+| ③ TTL 增强 | 单个/批量共用永久、时长（秒分时天）、快捷预设和本地指定时间。指定时间在确认后换算并向上取整，最多 9223372036 秒；过期或无效拒绝。批量未全生效时提示复核，不假报全部成功。 | `frontend/src/components/common/TTLEditor.vue`、`frontend/src/utils/ttl.js`、`frontend/src/stores/workspace.js`、`KeyEditor.vue`、`KeyTree.vue` |
+| ④ 已加载 Key 高级筛选 | 按类型、TTL、内存、数量筛选和排序。不自动全库扫描。用户显式补充元数据，去重、每批最多 500，停止仅阻止后续批次；切换上下文丢弃旧结果。`InspectLoadedKeys` 固定 DB、10 秒超时、两轮 pipeline；`MEMORY USAGE` 默认采样，String 数量按字节，未知指标 `-1`，已消失 TTL `-2`。 | 根及 `backend/redis/` 的 `inspect_keys.go`、`backend/redis/memory.go`、`frontend/src/components/keys/{KeyFilterPanel,KeySearchBar,KeyTree}.vue`、`frontend/src/utils/keyFilter.js`、`workspace.js` |
+| ⑤ 跨连接/DB 只读对比 | 从 Key 编辑器进入，在已连接实例间指定目标 DB 和 Key。`ReadKeyForCompare` 独立读取，不改变工作区 DB。六种类型，JSON 大整数、结构/文本、只看差异及分页。单侧 1 MiB、5000 项、10 秒；不完整、二进制或类型不同不能判为内容一致。 | 根及 `backend/redis/` 的 `compare.go`、`compare_test.go`、`frontend/src/api/keyCompare.js`、`frontend/src/components/editor/KeyCompare.vue`、`frontend/src/utils/keyCompare.js` |
+
+**迁移与导出细节。** 见 `backend/redis/{export,export_json,import_staged}.go`、`app.go`、`tasks.go`、`export_dialog.go`、`backend/config/types.go`。保留 v2 秒级相对 TTL 和原生 COPY；序列化迁移在读取末尾取 PTTL 下取整，剩余不足 1 秒的记录跳过并计数，不能把目标误删或变成永久。对比读取仍应显示 `<1s`。桌面 JSON 导出遇到首个超回导预算的 Key 时用原生问答选择仅兼容项、全部或取消；取消或全部跳过不覆盖原文件。区分导出单 Key 32 MiB / 10 万项、回导 5 MiB / 1 万项与文件 64 MiB 回导上限，保留全部不等于保证能回导。不是跨 Key 一致快照。
+
+### 3. 当前验证记录（截至交接）
+
+- 已确认工具：Go 1.26.12、Wails CLI 2.12.0、Node v24.4.1、npm 11.11.0。已有 `frontend/node_modules`。`go mod download && go mod verify` 最终成功，输出 `all modules verified`。不要为解决缓存问题修改 Go 版本或依赖版本。
+- 早先定向 Go 测试在 setup 阶段因模块缓存权限、隔离 HOME 后默认代理超时而退出；随后依赖已下载，但**尚未重跑，当前 Go 编译及测试结果未知**。不要误用历史版本通过记录。
+- 前端分项记录：对比与 JSON 11/11、TTL 及生产保护 11/11、列表写保护和请求守卫 10/10；筛选接入时 `npm test` 164/164，相关文件局部 ESLint 通过。各组有重叠，不能相加。最后一次筛选类型排序、隐藏选区防护、不完整响应测试及配置同步改动后，**未全量复跑**。
+- `git diff --check` 对当时已跟踪差异通过，不检查未跟踪文件。本轮尚未完成最终差异审查、Wails 绑定生成、Go 全量/race/vet、前端全量 lint/test/build、Playwright、Windows 双开或桌面原生验收。未生成新应用包。
+
+### 4. 接手顺序与验收清单
+
+配置同步最后落盘的 `backend/config/store_sync_test.go`、`backend/redis/config_sync_test.go`、`frontend/src/stores/configSync.test.js` 均未运行。先看已有覆盖再补缺口；特别检查前端 store 与 workspace 循环依赖、获焦刷新和本地保存并发、`updated_at` 与 SSH 内容变化检测，以及 API 设置变化后仅提示本实例重新保存而非自动重启服务。
+
+1. **核实工作区，先跑编译和现有测试，记录第一批失败。** 尤其是 Go 新文件的类型、导入、接口签名和 miniredis 命令支持。检查 `app.go`、`frontend/src/stores/workspace.js`、`KeyEditor.vue`、`KeyTree.vue` 和 `frontend/src/api/wails.js` 的并行编辑是否相互覆盖。只格式化已核实属于本轮的文件。
+2. **优先补齐安全回归。** 单独补改名冲突（两侧值和 TTL 不变）、成功改名保留 TTL、空/同名、TTL 为 0 / 小于 -1 / 溢出不触发写入、缺失 Key 不假成功、重复 PERSIST 幂等。`renameCurrentKey` 当前先等待草稿确认才取目标，需在确认前固定连接/DB/Key 并在确认后复核；检查连续回车、请求清理和过时响应。核对 `CreateKey` 老调用方是否仍传默认 0。List 中间项使用 Lua、LPOS（Redis 6.0.6+）及标记回滚，不支持时不能退回按值删。覆盖重复值、分页、Hash 搜索与删除。复跑 `export_restore_test.go`、`export_dialog_test.go`，核对取消、短 TTL、原目标不变及任务统计。
+3. **完成共享配置专项。** 检查所有读改写入口（连接、排序、SSH、设置、历史、导入）是否共用锁。补两个真实子进程在临时目录并发保存不同记录、同一记录冲突、已删记录旧表单不复活、锁超时/释放测试。检查 `revision` / `updated_at` 在表单、自动保存、重新打开和排序后是否正确传递，冲突提示不能清空草稿。获焦无变化时不重复断连；名称/只读变化保留当前 DB；传输或默认 DB 变化、删除需断开旧连接并提示，不误操作新目标。外部本地 API 设置变化不能自动启动第二份服务。Windows 两个进程同用户验证，交叉编译不能代替真机。
+4. **核对筛选、TTL、对比的集成。** 检查树/平铺、多个搜索会话、分页后过滤、隐藏项不会进入批量写、未知指标不按 0 匹配。补检查 MEMORY 无权限仍返回长度，网络错误不静默当未知。TTL 确认跨过指定时间时不发请求，手测 WebView `datetime-local`。对比不调用写接口、不切库，超限/中断不假报一致；估算内存不是硬性网络字节上限，分页不是原子快照。复核 Stream 同条消息多字段、重复字段和行数预算。检查中英、暗色、只读及生产保护。
+5. **接口稳定后刷新绑定、补文档、完成全量验证。** 在根目录运行 `wails generate module`，只保留预期生成差异，检查 `frontend/wailsjs/go/main/{App.js,App.d.ts}` 与 `frontend/wailsjs/go/models.ts` 中 `SyncConnections`、`LRemoveAtChecked`、`InspectLoadedKeys`、`ReadKeyForCompare` 及模型字段。现有 `frontend/e2e/collection-mutations.spec.js` 已写未运行；基于 `frontend/e2e/wails-mock.js` 补上述新增界面与配置同步用例。记录实际通过数、跳过原因、未覆盖平台及剩余风险。
+
+### 5. 建议验证命令（尚待执行）
+
+从仓库根目录分阶段执行，遇错先定位，勿把失败或跳过记为通过。Go 配置初始化会访问用户配置目录，先用原环境确认依赖缓存，再在子 shell 内隔离 HOME 和构建缓存；不要指向用户 Redis。以下为当前 macOS 环境的示例，Windows 原生验收另用隔离测试账户。
+
+```bash
+go version && go mod verify
+(
+  set -e
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/literedis-check.XXXXXXXX")
+  gp=$(go env GOPATH)
+  gm=$(go env GOMODCACHE)
+  export GOPATH="$gp" GOMODCACHE="$gm" HOME="$tmp" GOCACHE="$tmp/go-build" XDG_CONFIG_HOME="$tmp/config"
+  unset LITEREDIS_TEST_REDIS7 LITEREDIS_TEST_REDIS3
+  go test -count=1 -timeout 300s ./...
+  go vet ./...
+  go test -race -count=1 -timeout 600s ./...
+  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$tmp/config.test.exe" ./backend/config
+  wails generate module
+)
+git diff -- frontend/wailsjs
+(cd frontend && npm run lint && npm test && npm run build && npm run e2e)
+git diff --check && git status --short --branch --untracked-files=all
+```
+
+Playwright 默认系统 Chrome，已安装配套 Chromium 时可用 `PW_CHANNEL=bundled npm run e2e`，本地 Vite 端口 5199。真实 Redis 验收默认跳过，仅在另行允许、具备一次性本地测试实例时按 `ACCEPTANCE.md` 执行。不要启动已安装应用做验证。
+
+### 6. 收尾与发布边界
+
+`frontend/src/changelog.js` 的 `PENDING_RELEASE_NOTES` 仍是空占位，**本轮中英文待发布说明尚未补写**。验收后写本轮实际可用的功能和限制，不将新变更塞入既有 `0.8.5` 或更早条目。按 `AGENTS.md`，若将来用户明确授权推送，应先确认版本、核对上一次正式发布以来的差异，登记精确双语条目并实际执行 `node frontend/scripts/check-release-notes.mjs vX.Y.Z`（换成已确认版本）；本轮不做这些发布动作。最终向用户说明验证情况和未覆盖项，未获授权不要提交推送、打标签或替换应用。
+
+---
+
+## 历史交接记录（以下非当前状态）
 
 ## 最新补充（2026-11-25，v0.8.4 日志门禁遗漏修复）
 

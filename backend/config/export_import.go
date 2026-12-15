@@ -32,10 +32,7 @@ type ImportSummary struct {
 
 // ExportConnections 取出全部连接配置（调用方负责写文件与二次确认）
 func ExportConnections() (ConfigExport, error) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return ConfigExport{}, err
 	}
@@ -87,13 +84,11 @@ func ImportConfiguration(in []ConnectionConfig, profiles []SSHProfile) (ImportSu
 	}
 	in = normalized
 
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return summary, err
 	}
+	defer release()
 	profileIDs := make(map[string]string)
 	addedProfiles := 0
 	for _, profile := range profiles {
@@ -180,7 +175,7 @@ func ImportConfiguration(in []ConnectionConfig, profiles []SSHProfile) (ImportSu
 			original := store.Connections[idx]
 			cfg.CreatedAt = original.CreatedAt
 			cfg.SortOrder = original.SortOrder
-			cfg.UpdatedAt = now
+			cfg.UpdatedAt = nextUpdatedAt(original.UpdatedAt)
 			// 先把自己原来的名字从占用表里移除，否则会和自己冲突、被加后缀
 			delete(usedNames, nameKey(original.Group, original.Name))
 			cfg.Name = uniqueName(usedNames, nameKey, cfg.Group, cfg.Name)

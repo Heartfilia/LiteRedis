@@ -457,6 +457,7 @@ function triggerTestErrorFlash() {
 function buildCfg() {
   const cfg = {
     id: form.id,
+    updated_at: props.connection?.updated_at,
     name: form.name,
     sort_order: form.sort_order || 0,
     group: form.group || '',

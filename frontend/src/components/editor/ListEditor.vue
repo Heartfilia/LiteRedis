@@ -48,13 +48,13 @@
       <div v-if="idx >= vStart && idx < vEnd" class="list-item" data-vrow>
         <span
           class="idx-badge"
-          @click="openExtractMenu($event, displayOriginalIndices[idx] >= 0 ? displayOriginalIndices[idx] : rawItems.indexOf(item))"
-          @contextmenu.prevent="openExtractMenu($event, displayOriginalIndices[idx] >= 0 ? displayOriginalIndices[idx] : rawItems.indexOf(item))"
+          @click="openExtractMenu($event, displayOriginalIndices[idx])"
+          @contextmenu.prevent="openExtractMenu($event, displayOriginalIndices[idx])"
         >
-          {{ (searchResults !== null || sortOrder !== 'none') ? '—' : (idx + 1) }}
+          {{ displayOriginalIndices[idx] < 0 ? '—' : displayOriginalIndices[idx] + 1 }}
         </span>
         <span
-          v-if="editingIdx !== displayOriginalIndices[idx]"
+          v-if="editingIdx < 0 || editingIdx !== displayOriginalIndices[idx]"
           class="item-val"
           @dblclick="searchResults === null && sortOrder === 'none' && startEdit(displayOriginalIndices[idx], item)"
         >
@@ -68,13 +68,14 @@
           @keydown.esc="editingIdx = -1"
         />
         <div class="item-actions">
-          <template v-if="editingIdx !== displayOriginalIndices[idx]">
+          <template v-if="editingIdx < 0 || editingIdx !== displayOriginalIndices[idx]">
             <button class="btn-tiny" :class="{ copied: copiedItem === item + idx }" @click="copyItem(item, idx)">{{ copiedItem === item + idx ? '✓' : t('keyEditor.copy') }}</button>
             <button v-if="searchResults === null && sortOrder === 'none'" class="btn-tiny" @click="openEdit(displayOriginalIndices[idx], item, $event)">{{ t('keyEditor.edit') }}</button>
             <InlineDeleteConfirm
+              v-if="displayOriginalIndices[idx] >= 0 && !connectionsStore.isReadOnly(workspaceStore.activeConnID)"
               :label="t('keyEditor.delete')"
               :confirm-text="t('keyEditor.confirmDelete')"
-              :reset-token="`${props.keyValue?.key || ''}:${idx}:${item}`"
+              :reset-token="`${props.keyValue?.key || ''}:${displayOriginalIndices[idx]}:${item}`"
               @confirm="removeItem(item, displayOriginalIndices[idx])"
             />
           </template>
@@ -136,7 +137,7 @@ import { copyToClipboard } from '../../utils/clipboard.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { registerEditorGuard } from '../../utils/editSafety.js'
-import { lPush, rPush, lSet, lRem, searchValue, getValue } from '../../api/wails.js'
+import { lPush, rPush, lSet, lRemoveAtChecked, searchValue, getValue } from '../../api/wails.js'
 import ExpandModal from './ExpandModal.vue'
 import InlineDeleteConfirm from '../common/InlineDeleteConfirm.vue'
 import FloatingMessage from '../common/FloatingMessage.vue'
@@ -150,7 +151,7 @@ const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
-const { t } = useI18n()
+const { t, lang } = useI18n()
 const requestGuard = createRequestGuard(() => ({
   connID: workspaceStore.activeConnID,
   db: workspaceStore.currentDB,
@@ -248,7 +249,7 @@ const sortedIndexed = computed(() => {
     if (sortOrder.value === 'desc') items.sort((a, b) => b.localeCompare(a))
     return items.map(item => ({ item, origIdx: -1 }))
   }
-  // 非搜索模式：保留原始索引用于 LSet / LRem
+  // 非搜索模式：保留原始索引用于编辑和精确删除
   const indexed = rawItems.value.map((item, i) => ({ item, origIdx: i }))
   if (sortOrder.value === 'asc')  indexed.sort((a, b) => a.item.localeCompare(b.item))
   if (sortOrder.value === 'desc') indexed.sort((a, b) => b.item.localeCompare(a.item))
@@ -321,7 +322,7 @@ watch(() => props.keyValue, (kv) => {
 const extractMenu = reactive({ visible: false, x: 0, y: 0, position: '' })
 function openExtractMenu(e, position) {
   // 仅开发者模式且开启本地数据提取 API 时才弹出浏览器入口
-  if (!settingsStore.localApiEnabled || !settingsStore.debugMode) return
+  if (position < 0 || !settingsStore.localApiEnabled || !settingsStore.debugMode) return
   extractMenu.x = e.clientX
   extractMenu.y = e.clientY
   extractMenu.position = position
@@ -357,7 +358,7 @@ async function menuCopy() {
 }
 
 async function loadMore() {
-  if (valueLoading.value || !props.keyValue?.key) return
+  if (valueLoading.value || writeSaving.value || !props.keyValue?.key) return
   if (searchResults.value !== null && !searchHasMore.value) return
   if (searchResults.value === null && !hasMore.value) return
   const request = requestGuard.begin(searchResults.value !== null ? 'search' : 'load')
@@ -403,36 +404,16 @@ function replaceLocalItem(idx, newVal) {
   rawItems.value = nextRaw
 }
 
-function removeFirstMatching(list, val) {
-  const idx = list.findIndex(item => item === val)
-  if (idx === -1) return { next: list, removed: false }
-  const next = [...list]
-  next.splice(idx, 1)
-  return { next, removed: true }
-}
-
-function removeLocalItem(val) {
-  const rawResult = removeFirstMatching(rawItems.value, val)
-  if (rawResult.removed) {
-    rawItems.value = rawResult.next
-    totalItemCount.value = Math.max(0, totalItemCount.value - 1)
-  }
-  if (searchResults.value !== null) {
-    const searchResult = removeFirstMatching(searchResults.value, val)
-    if (searchResult.removed) {
-      searchResults.value = searchResult.next
-    }
-  }
-}
-
 function addLocalItem(val, direction = pushDir.value) {
-  rawItems.value = direction === 'lpush'
-    ? [val, ...rawItems.value]
-    : [...rawItems.value, val]
+  // 已加载部分必须是连续前缀。尚有下一页时，RPUSH 的元素不在当前页末尾。
+  if (direction === 'lpush') rawItems.value.unshift(val)
+  else if (!hasMore.value) rawItems.value.push(val)
+  nextOffset.value = rawItems.value.length
   totalItemCount.value++
 }
 
 async function executeSearch() {
+  if (writeSaving.value || valueLoading.value) return
   const pattern = searchQuery.value.trim()
   if (!pattern) { clearSearch(); return }
   const request = requestGuard.begin('search')
@@ -463,6 +444,8 @@ async function executeSearch() {
 
 function clearSearch() {
   requestGuard.invalidate('search')
+  isSearching.value = false
+  if (searchResults.value !== null) valueLoading.value = false
   searchQuery.value = ''
   searchResults.value = null
   searchAppliedQuery.value = ''
@@ -474,14 +457,14 @@ function clearSearch() {
 }
 
 function startEdit(idx, val) {
-  if (idx === -1) return   // 搜索/排序模式下不可编辑
+  if (idx === -1 || writeSaving.value) return   // 搜索/排序模式下不可编辑
   editingIdx.value = idx
   editValue.value = val
 }
 function cancelEdit() { editingIdx.value = -1 }
 
 function openEdit(idx, val, event) {
-  if (idx === -1) return
+  if (idx === -1 || writeSaving.value) return
   expandAnchor.value = anchorRect(event)
   expandTitle.value = `item[${idx + 1}]`
   expandContent.value = val
@@ -545,25 +528,41 @@ async function saveEdit(idx) {
 }
 
 async function removeItem(val, origIdx) {
-  const request = requestGuard.begin(`write:remove:${origIdx}:${val}`)
+  if (searchResults.value !== null || !Number.isInteger(origIdx) || origIdx < 0 || rawItems.value[origIdx] !== val) return
+  if (writeSaving.value || expandSaving.value || valueLoading.value || editingIdx.value >= 0 || connectionsStore.isReadOnly(workspaceStore.activeConnID)) return
+  const request = requestGuard.begin(`write:remove:${origIdx}`)
+  writeSaving.value = true
   try {
-    const result = await lRem(request.context.connID, request.context.key, 1, val)
+    const { connID, db, key } = request.context
+    const result = await lRemoveAtChecked(connID, db, key, origIdx, val)
     if (!requestGuard.isCurrent(request)) return
     if (!result.success && await handleConnectionFailure(result.message, request)) return
-    ok.value = result.success; msg.value = result.success ? t('keyEditor.deleted') : (result.message || t('keyEditor.saveFailed'))
-    if (result.success) removeLocalItem(val)
+    ok.value = result.success
+    if (result.success) {
+      rawItems.value.splice(origIdx, 1)
+      nextOffset.value = rawItems.value.length
+      totalItemCount.value = Math.max(0, totalItemCount.value - 1)
+      msg.value = t('keyEditor.deleted')
+    } else if (result.code === 'conflict') {
+      msg.value = lang.value === 'en'
+        ? 'The list changed. Nothing was deleted. Refresh and check the row again.'
+        : '列表已变化，未删除任何元素。请刷新后重新确认。'
+    } else {
+      msg.value = result.message || t('keyEditor.saveFailed')
+    }
   } catch(e) {
     if (!(await handleConnectionFailure(e, request)) && requestGuard.isCurrent(request)) {
       ok.value = false
       msg.value = e.message
     }
   } finally {
+    writeSaving.value = false
     requestGuard.finish(request)
   }
 }
 
 async function addItem() {
-  if (!newValue.value.trim() || writeSaving.value) return
+  if (!newValue.value.trim() || writeSaving.value || valueLoading.value) return
   writeSaving.value = true
   const value = newValue.value
   const direction = pushDir.value

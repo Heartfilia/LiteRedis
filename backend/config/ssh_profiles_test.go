@@ -106,6 +106,12 @@ func TestSSHProfileCRUDReferencesAndPortableExport(t *testing.T) {
 	if len(profiles) != 1 {
 		t.Fatalf("duplicate imported profile: %d", len(profiles))
 	}
+	// Import replaced the connection; begin a new edit from its current version.
+	current, err := GetConnection(conn.ID)
+	if err != nil || current == nil {
+		t.Fatalf("reload after import: %v", err)
+	}
+	conn = *current
 	conn.SSHEnabled, conn.SSHProfileID, conn.SSH = false, "", nil
 	if _, err := SaveConnection(conn); err != nil {
 		t.Fatal(err)

@@ -106,11 +106,15 @@ export function ImportConnectionsFromFile():Promise<config.ImportSummary>;
 
 export function ImportKeysFromFile(arg1:string,arg2:boolean):Promise<config.BatchKeyResult>;
 
+export function InspectLoadedKeys(arg1:string,arg2:number,arg3:Array<string>):Promise<Array<redis.KeyInspection>>;
+
 export function IsConnected(arg1:string):Promise<boolean>;
 
 export function LPush(arg1:string,arg2:string,arg3:string):Promise<config.OperationResult>;
 
 export function LRem(arg1:string,arg2:string,arg3:number,arg4:string):Promise<config.OperationResult>;
+
+export function LRemoveAtChecked(arg1:string,arg2:number,arg3:string,arg4:number,arg5:string):Promise<config.EditResult>;
 
 export function LSet(arg1:string,arg2:string,arg3:number,arg4:string):Promise<config.OperationResult>;
 
@@ -133,6 +137,8 @@ export function PublishMessage(arg1:string,arg2:string,arg3:string):Promise<numb
 export function PushCommandHistory(arg1:string):Promise<config.OperationResult>;
 
 export function RPush(arg1:string,arg2:string,arg3:string):Promise<config.OperationResult>;
+
+export function ReadKeyForCompare(arg1:string,arg2:number,arg3:string):Promise<redis.CompareSnapshot>;
 
 export function RegenerateLocalAPIToken():Promise<config.OperationResult>;
 
@@ -175,6 +181,8 @@ export function StartPubSub(arg1:string,arg2:Array<string>,arg3:Array<string>):P
 export function StartUpdate():Promise<main.UpdateResult>;
 
 export function StopPubSub(arg1:string):Promise<config.OperationResult>;
+
+export function SyncConnections(arg1:Record<string, number>):Promise<Array<string>>;
 
 export function TestConnection(arg1:config.ConnectionConfig):Promise<config.OperationResult>;
 

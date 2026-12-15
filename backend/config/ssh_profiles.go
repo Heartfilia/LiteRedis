@@ -102,9 +102,7 @@ func ResolveConnectionSSH(cfg ConnectionConfig) (ConnectionConfig, error) {
 	if cfg.SSHProfileID == "" {
 		return cfg, nil
 	}
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return cfg, err
 	}
@@ -113,9 +111,7 @@ func ResolveConnectionSSH(cfg ConnectionConfig) (ConnectionConfig, error) {
 }
 
 func ListSSHProfiles() ([]SSHProfile, error) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return nil, err
 	}
@@ -134,40 +130,41 @@ func SaveSSHProfile(profile SSHProfile) (SSHProfile, error) {
 	if err := ValidateSSHConfig(profile.SSH); err != nil {
 		return profile, err
 	}
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return profile, err
 	}
+	defer release()
 	if sshNameUsed(store, profile.Name, profile.ID) {
 		return profile, fmt.Errorf("SSH account name already exists")
 	}
-	now := time.Now()
-	profile.UpdatedAt = now
 	for i, existing := range store.SSHProfiles {
 		if existing.ID == profile.ID {
+			if !existing.UpdatedAt.Equal(profile.UpdatedAt) {
+				return profile, errStaleConfig
+			}
+			profile.UpdatedAt = nextUpdatedAt(existing.UpdatedAt)
 			profile.CreatedAt = existing.CreatedAt
 			store.SSHProfiles[i] = profile
 			return profile, saveStore(store)
 		}
 	}
 	if profile.ID != "" {
-		return profile, fmt.Errorf("SSH account no longer exists")
+		return profile, errStaleConfig
 	}
 	profile.ID = uuid.NewString()
-	profile.CreatedAt = now
+	profile.CreatedAt = time.Now()
+	profile.UpdatedAt = profile.CreatedAt
 	store.SSHProfiles = append(store.SSHProfiles, profile)
 	return profile, saveStore(store)
 }
 
 func DeleteSSHProfile(id string) error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 	for _, conn := range store.Connections {
 		if conn.SSHProfileID == id {
 			return fmt.Errorf("SSH account is used by Redis connection %q; unlink it first", conn.Name)

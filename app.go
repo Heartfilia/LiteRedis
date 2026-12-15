@@ -173,6 +173,7 @@ func (a *App) SaveConnection(cfg config.ConnectionConfig) config.OperationResult
 		return config.OperationResult{Success: false, Message: err.Error()}
 	}
 	if a.manager.ApplyConnectionConfig(saved) {
+		a.stopPubSub(saved.ID)
 		// 传输层变更导致断开，已发布快照一并清除
 		a.registry.UnpublishConn(saved.ID)
 		return config.OperationResult{
@@ -193,12 +194,10 @@ func (a *App) ReorderConnections(items []config.ConnectionOrderItem) config.Oper
 
 // DeleteConnection 删除连接配置
 func (a *App) DeleteConnection(id string) config.OperationResult {
-	// 先断开连接
-	a.manager.Disconnect(id)
-	a.registry.UnpublishConn(id)
 	if err := config.DeleteConnection(id); err != nil {
 		return config.OperationResult{Success: false, Message: err.Error()}
 	}
+	a.Disconnect(id)
 	return config.OperationResult{Success: true}
 }
 
@@ -234,6 +233,7 @@ func (a *App) SaveSSHProfile(profile config.SSHProfile) config.SSHProfileResult 
 	}
 	for _, cfg := range connections {
 		if cfg.SSHEnabled && cfg.SSHProfileID == saved.ID && a.manager.ApplyConnectionConfig(cfg) {
+			a.stopPubSub(cfg.ID)
 			a.registry.UnpublishConn(cfg.ID)
 			result.DisconnectedIDs = append(result.DisconnectedIDs, cfg.ID)
 		}
@@ -462,7 +462,7 @@ func (a *App) BatchDeleteKeys(connID string, keys []string) config.BatchKeyResul
 	return batchWriteResult(affected, len(keys), err)
 }
 
-// BatchSetKeysTTL 批量设置 TTL，ttlSec < 0 表示永久
+// BatchSetKeysTTL 批量设置 TTL，-1 表示永久
 func (a *App) BatchSetKeysTTL(connID string, keys []string, ttlSec int64) config.BatchKeyResult {
 	ctx, client, done, err := a.writeClient(connID)
 	if err != nil {
@@ -557,6 +557,9 @@ func (a *App) ExportKeysToFile(connID string, keys []string, format string) (res
 			run.step(keyErr.Key, false, keyErr.Err, false)
 		}
 		run.finish(resultErr)
+		if errors.Is(resultErr, context.Canceled) {
+			resultErr = nil // 和取消保存对话框一致；任务仍显示为已取消。
+		}
 	}()
 	stop := context.AfterFunc(ctx, run.cancel)
 	defer stop()
@@ -566,7 +569,13 @@ func (a *App) ExportKeysToFile(connID string, keys []string, format string) (res
 	}
 	defer release()
 	if err := config.AtomicWriteStream(path, 0600, func(w io.Writer) error {
-		return redisbackend.ExportKeysToWriterProgress(run.ctx, client, keys, format, w, 0, func(key string) { run.step(key, true, nil, false) })
+		return redisbackend.ExportKeysWithOptions(run.ctx, client, keys, format, w, 0, redisbackend.ExportOptions{
+			ChooseRestorableOnly: func(key string) (bool, error) {
+				settings, _ := config.GetSettings()
+				return chooseRestorableExport(run.ctx, settings.Language, key, wailsruntime.MessageDialog)
+			},
+			OnKey: func(key string, written bool) { run.step(key, written, nil, false) },
+		})
 	}); err != nil {
 		return "", err
 	}
@@ -673,6 +682,9 @@ func (a *App) ImportKeysFromFile(connID string, overwrite bool) (config.BatchKey
 	return run.batch(keys, func(string) (bool, error, bool) {
 		entry := entries[index]
 		index++
+		if entry.TTL == 0 {
+			return false, nil, false
+		}
 		written, err := redisbackend.WriteExportedKey(run.ctx, client, entry, overwrite)
 		return written, err, true
 	}), nil
@@ -753,7 +765,7 @@ func (a *App) CopyKeysToConnection(srcConnID, dstConnID string, keys []string, o
 	defer releaseDst()
 	return run.batch(keys, func(key string) (bool, error, bool) {
 		entry, err := redisbackend.ReadKeyForExport(run.ctx, src, key)
-		if err != nil {
+		if err != nil || entry.TTL == 0 {
 			return false, err, false
 		}
 		written, err := redisbackend.WriteExportedKey(run.ctx, dst, entry, overwrite)
@@ -1161,6 +1173,7 @@ func (a *App) ImportConnectionsFromFile() (config.ImportSummary, error) {
 			continue
 		}
 		if a.manager.ApplyConnectionConfig(*cfg) {
+			a.stopPubSub(id)
 			a.registry.UnpublishConn(id)
 		}
 	}
@@ -1280,6 +1293,7 @@ func (a *App) ApplyThirdPartyImport(token string) (config.ImportSummary, error) 
 			continue
 		}
 		if a.manager.ApplyConnectionConfig(*cfg) {
+			a.stopPubSub(id)
 			a.registry.UnpublishConn(id)
 		}
 	}
@@ -1313,7 +1327,7 @@ func (a *App) SaveSettings(s config.AppSettings) config.OperationResult {
 	a.configureLocalAPI(s)
 	if err := a.apiServer.Apply(s); err != nil {
 		config.AppendDebugLog("[localapi] apply settings failed: %v", err)
-		return config.OperationResult{Success: false, Message: "设置已保存，但本地 API 服务启动失败: " + err.Error()}
+		return config.OperationResult{Success: false, Code: "settings_saved_api_failed", Message: "设置已保存，但本地 API 服务启动失败: " + err.Error()}
 	}
 	return config.OperationResult{Success: true}
 }

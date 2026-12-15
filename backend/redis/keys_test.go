@@ -27,6 +27,69 @@ func (h pipelineHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.
 	}
 }
 
+func TestSingleRenamePreservesBothValuesAndExpirations(t *testing.T) {
+	ctx, client := t.Context(), testRedisClient(t)
+	for key, ttl := range map[string]time.Duration{"src": time.Minute, "dst": time.Hour} {
+		if err := client.Set(ctx, key, key, ttl).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"", "  ", "src", "dst"} {
+		err := RenameKey(ctx, client, "src", name)
+		if err == nil || (name == "dst" && RedisErrorCode(err) != "conflict") {
+			t.Fatalf("rename to %q: %v", name, err)
+		}
+	}
+	check := func(key, want string, ttl time.Duration) {
+		t.Helper()
+		if client.Get(ctx, key).Val() != want || client.PTTL(ctx, key).Val() != ttl {
+			t.Fatalf("unexpected value or TTL: %s", key)
+		}
+	}
+	check("src", "src", time.Minute)
+	check("dst", "dst", time.Hour)
+	if err := RenameKey(ctx, client, "src", "new"); err != nil {
+		t.Fatal(err)
+	}
+	check("new", "src", time.Minute)
+	if client.Exists(ctx, "src").Val() != 0 {
+		t.Fatal("source still present")
+	}
+}
+
+func TestInvalidKeyTTLDoesNotIssueCommands(t *testing.T) {
+	ctx, client := t.Context(), testRedisClient(t)
+	client.AddHook(exportCommandHook{
+		before:         func(cmd redis.Cmder) error { t.Fatalf("unexpected %s", cmd.Name()); return nil },
+		beforePipeline: func([]redis.Cmder) error { t.Fatal("unexpected pipeline"); return nil },
+	})
+	for _, ttl := range []int64{-2, 0, 9223372037, 1<<63 - 1} {
+		n, err := SetKeysTTL(ctx, client, []string{"a"}, ttl)
+		if n != 0 || RedisErrorCode(err) != "invalid" || RedisErrorCode(SetTTL(ctx, client, "a", ttl)) != "invalid" ||
+			RedisErrorCode(CreateKey(ctx, client, config.CreateKeyRequest{Key: "a", Type: "string", TTL: ttl})) != "invalid" {
+			t.Fatalf("accepted invalid TTL %d", ttl)
+		}
+	}
+}
+
+func TestPersistIdempotentButMissingKeyNeverSucceeds(t *testing.T) {
+	ctx, client := t.Context(), testRedisClient(t)
+	if err := client.Set(ctx, "a", "value", time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ttl := range []int64{-1, -1, 123} {
+		if err := SetTTL(ctx, client, "a", ttl); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetTTL(ctx, client, "gone", ttl); RedisErrorCode(err) != "conflict" {
+			t.Fatalf("missing key: %v", err)
+		}
+		if n, err := SetKeysTTL(ctx, client, []string{"gone"}, ttl); n != 0 || err != nil {
+			t.Fatalf("missing: %d %v", n, err)
+		}
+	}
+}
+
 func TestRenameKeysPrefixDoesNotOverwriteConcurrentWriter(t *testing.T) {
 	ctx := context.Background()
 	client := testRedisClient(t)

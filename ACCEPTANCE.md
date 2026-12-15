@@ -1,4 +1,44 @@
-# 可靠性验收记录（2026-11-11）
+# 可靠性验收记录
+
+## 2026-12-15 五项增量 · 本地工作区 b517e8d 之后
+
+本轮在 macOS arm64 上运行。Go 进程使用临时 HOME，取消 `LITEREDIS_TEST_REDIS7` / `LITEREDIS_TEST_REDIS3`，仅用测试替身、临时目录和本地模拟服务。浏览器使用 Playwright + 系统 Chrome + Wails mock。所有结果对应未提交的源码；未启动已安装客户端。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| Go 1.26.12 | `go mod verify`、`go vet ./...`、`go test -race -count=1 -timeout 600s ./...` 通过。`go test -json -count=1 -timeout 300s ./...` 按含 Test 的结束事件统计（含子测试）：489 通过、5 跳过、0 失败。跳过 Redis 7 / 3 单机、ACL、丢失写响应和集群原生验收。|
+| 连接诊断测试 | 曾在并行构建中复现 TCP 阶段过早取消。测试改为模拟端读到首个协议字节后再取消，保留原阶段、关闭及两秒上限断言；定向 50 次通过。|
+| 共享配置 | `TestSharedStoreTwoInstances` 把测试程序复制到 `installed` / `portable` 两个目录，通过管道同步子进程，走各自的 `os.UserConfigDir()`。验证两边路径一致、各新增一条、同版本编辑只有一方成功、删除后旧表单不能复活、持锁超时和强制结束持锁子进程后恢复写入。另覆盖命令历史、SSH、设置 revision、排序、会话 DB 及断连。**本机实际执行的是 flock。** |
+| 前端 | `npm run lint`、`npm test`（174/174）、`npm run build` 通过。Vite 提示主 JS 分块超过 500 kB。|
+| Playwright | 最终全量 `npm run e2e`：119 通过、5 跳过、0 失败（共 124）。5 项为原有暂未开放的搜索条件收藏 UI。首次 Hash 回归被计算浮层遮挡，改为先收起再操作并重新展开核对汇总；首轮全量中英生产保护用例在切库时注入了不可见选区，改为先加载搜索会话再选中两行，保留输入验证、取消零写入和确认后仅一次写入断言。|
+| Wails 2.12.0 | `wails generate module` 成功，核对 `SyncConnections`、`InspectLoadedKeys`、`LRemoveAtChecked`、`ReadKeyForCompare` 及模型字段。生成器提示 `Not found: time.Time`，时间戳按原有 JSON 字符串传递。去除生成器引入的空白行和 runtime 权限噪声。|
+| 桌面编译 | 临时目录内 `go build -tags desktop,production` 生成 Mach-O arm64 和 Windows PE32+ x64，另交叉编译 `./backend/config` 测试程序。macOS 直接链接初次缺 `UTType`，设置 `CGO_LDFLAGS='-framework UniformTypeIdentifiers'` 后成功，Wails 有 AppKit 弃用警告。未签名、未打包、未安装。|
+
+### Windows 复验入口（未执行）
+
+`.github/workflows/ci.yml` 新增 Windows 独立任务，已本地校验 YAML，未触发远程 CI。也可在 Windows 隔离测试账户、仓库根目录运行以下 PowerShell。测试不会安装应用，`APPDATA` 仅在当前进程临时修改：
+
+```powershell
+$old = $env:APPDATA
+try {
+  $env:APPDATA = Join-Path $env:TEMP ("lr-config-" + [guid]::NewGuid())
+  go test -count=1 -timeout 120s -v -run '^TestShared' ./backend/config
+  if ($LASTEXITCODE -ne 0) { throw 'Shared store regression failed' }
+} finally { $env:APPDATA = $old }
+```
+
+以下桌面验收仍需要 Windows + WebView2，在干净虚拟机同一测试用户下使用含本轮锁协议的两个构建，不能以 Windows 编译或上述测试程序通过替代：
+
+1. 安装版与便携版分别先启动，交换次序复测。确认两个独立 PID、两个可交互窗口，诊断展示同一 `%APPDATA%\LiteRedis\connections.json`。只用虚构配置，禁止使用真实账户或用户服务。
+2. 两边分别新增不同配置、切到对方窗口，核对刷新和重启后的记录。并行编辑同一连接、SSH、设置，后保存的旧表单应提示冲突、保留输入；另测删除后旧表单、排序与命令历史交错，配置文件应能重新解析。
+3. 在隔离的 Redis 模拟服务上验证两窗口选择不同 DB；改名/只读不切库、不清空未保存草稿。修改传输参数、SSH 内容、默认 DB 或删除连接，旧窗口获焦应断开并提示，不能把旧选区或草稿写入新目标。验证一个窗口退出不影响另一个。
+4. 本地 API 使用测试端口，另一个窗口获焦只提示变化，不自动启动或接管；端口冲突应明确报告。验证 WebView2 本地日期时间输入、原生 JSON 导出两次问答、取消和全部跳过时原文件内容不变。
+
+### 仍有限制
+
+共享锁只协调使用相同协议的进程。对比与迁移按 Key 分页，不保证跨时点一致；相同数量的原地更新可能无法检测，内存估算不限制单次网络回复大小。Stream 按消息 ID 和字段名对比，不比较字段排列，重复字段拒绝判为完整。Redis 实机、Windows `LockFileEx` 和两款原生桌面端交互仍未覆盖。
+
+## 历史记录（2026-11-11，以下授权及结果不适用于本轮）
 
 本轮以验收和修复为主，不改集群概览入口、不扩功能。用户于 2026-11-11 授权将当前全部改动提交并推送到 `origin/main`，不打版本标签、不发布安装包。测试包不是发行包，原生人工验收尚未全部完成。
 

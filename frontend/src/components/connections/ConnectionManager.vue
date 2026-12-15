@@ -209,7 +209,7 @@ async function requestClose() {
   if (!sshBusy.value && await sshFormRef.value?.beforeReplace()) emit('close')
 }
 async function selectSSHAccount(profile) {
-  if (selectedSSHProfile.value?.id === profile.id) return
+  if (selectedSSHProfile.value === profile) return
   if (await sshFormRef.value?.beforeReplace()) selectedSSHProfile.value = profile
 }
 
@@ -439,7 +439,8 @@ function closeCtxMenu() {
 async function moveToGroup(conn, targetGroup) {
   closeCtxMenu()
   if (conn.group !== targetGroup) {
-    await connectionsStore.save(buildCfg(conn, targetGroup))
+    const result = await connectionsStore.save(buildCfg(conn, targetGroup))
+    if (!result.success && !result.cancelled) connectionsStore.showGlobalToast(result.message, false)
   }
 }
 

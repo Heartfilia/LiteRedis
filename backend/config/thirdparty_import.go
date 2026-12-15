@@ -72,10 +72,7 @@ func ParseThirdPartyExport(platform string, data []byte) (ThirdPartyParseResult,
 // CountThirdPartyNameConflicts reports how many incoming connections would be
 // renamed because the same group already has that name (or the file repeats it).
 func CountThirdPartyNameConflicts(in []ConnectionConfig) int {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return 0
 	}
@@ -105,10 +102,7 @@ func connectionNameKey(group, name string) string {
 // The endpoint is host:port, plus the SSH jump host when a tunnel is used, so
 // the same Redis host reached through different SSH servers remains distinct.
 func FilterThirdPartyDuplicates(in []ConnectionConfig) ([]ConnectionConfig, []ThirdPartySkippedItem) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		// Do not drop data when the local store cannot be read; applying the
 		// import will surface the real configuration error.

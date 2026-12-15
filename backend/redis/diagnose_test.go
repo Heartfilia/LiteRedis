@@ -109,7 +109,8 @@ func TestDiagnoseConnectionCancellationClosesTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	accepted := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -118,11 +119,15 @@ func TestDiagnoseConnectionCancellationClosesTransport(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		close(accepted)
+		// Accept may run before DialContext returns. Wait for the first
+		// protocol byte so cancellation always exercises the Redis stage.
+		var first [1]byte
+		if _, err := io.ReadFull(conn, first[:]); err != nil {
+			return
+		}
+		cancel()
 		_, _ = io.Copy(io.Discard, conn)
 	}()
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { <-accepted; cancel() }()
 	start := time.Now()
 	r, err := DiagnoseConnection(ctx, diagnosisConfig(listener.Addr().String()))
 	if err != nil || diagnosticStage(t, r, "redis_auth_ping").Status != "failed" || time.Since(start) > 2*time.Second {

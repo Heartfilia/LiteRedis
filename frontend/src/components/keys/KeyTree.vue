@@ -96,11 +96,11 @@
               </div>
               <div v-if="sess.error" class="scan-error" role="alert">{{ sess.error }}</div>
               <div v-if="sess.loading && !sess.keys?.length" class="section-tip">{{ t('keyTree.loading') }}</div>
-              <div v-else-if="!sess.treeData?.length" class="section-tip">{{ t('keyTree.noKeys') }}</div>
+              <div v-else-if="!sess.treeData?.length" class="section-tip">{{ sess.loadedCount ? emptyLabel : t('keyTree.noKeys') }}</div>
               <div v-else>
                 <KeyTreeRow
                   v-for="row in mergedRows(sess)"
-                  :key="sess.id + '|' + row.node.fullPath"
+                  :key="sess.id + '|' + row.node.isLeaf + '|' + row.node.fullPath"
                   :node="row.node"
                   :depth="row.depth"
                   :index="row.index"
@@ -130,12 +130,12 @@
         <template v-else>
           <div v-if="session?.loading && !session.keys?.length" class="key-scan-loading" role="status">{{ t('keyTree.loading') }}</div>
           <div v-else-if="!session" class="empty-state">{{ t('keyTree.searchHint') }}</div>
-          <div v-else-if="session.treeData?.length === 0" class="empty-state">{{ t('keyTree.noKeys') }}</div>
+          <div v-else-if="session.treeData?.length === 0" class="empty-state">{{ session.loadedCount ? emptyLabel : t('keyTree.noKeys') }}</div>
           <div v-else ref="treeScrollRef" class="tree-scroll" tabindex="0" data-kb-container @keydown="onTreeKeydown">
             <div v-if="treeTopPad" class="tree-pad" :style="{ height: treeTopPad + 'px' }" aria-hidden="true" />
             <KeyTreeRow
               v-for="row in treeWindowRows"
-              :key="row.node.fullPath"
+              :key="row.node.isLeaf + '|' + row.node.fullPath"
               :node="row.node"
               :depth="row.depth"
               :index="row.index"
@@ -271,17 +271,8 @@
             </div>
           </template>
           <template v-else-if="moreMenu.mode === 'ttl'">
-            <div class="more-title">{{ t('keyTree.batchTTLTitle') }}</div>
-            <input
-              v-model="ttlInput"
-              class="more-input"
-              inputmode="numeric"
-              @keydown.enter="applyBatchTTL"
-            />
-            <div class="more-actions">
-              <button class="more-btn" @click="applyBatchTTL">{{ t('keyTree.confirm') }}</button>
-              <button class="more-btn ghost" @click="closeMoreMenu">{{ t('keyTree.cancelSelection') }}</button>
-            </div>
+            <TTLEditor batch :initial-seconds="3600" :count="workspaceStore.selectedKeys.length"
+              :save="applyBatchTTL" @close="closeMoreMenu" />
           </template>
           <template v-else-if="moreMenu.mode === 'rename'">
             <div class="more-title">{{ t('keyTree.batchRenameTitle').replace('{prefix}', renameFrom) }}</div>
@@ -346,14 +337,15 @@ import { useI18n } from '../../i18n/index.js'
 import KeySearchBar from './KeySearchBar.vue'
 import SearchTabs from './SearchTabs.vue'
 import KeyTreeRow from './KeyTreeRow.vue'
-import { buildKeyTree, findKeyAncestors, flattenVisibleRows } from '../../utils/keyTree.js'
+import TTLEditor from '../common/TTLEditor.vue'
+import { findKeyAncestors, flattenVisibleRows } from '../../utils/keyTree.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
 import { exportKeysToFile, cancelKeyExport, copyKeysToConnection, copyKeysToDatabase, getDatabases, getConnectionDB, importKeysFromFile } from '../../api/wails.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { askConfirmation } from '../../utils/confirm.js'
 import { confirmProductionOperation } from '../../utils/productionSafety.js'
 
-const { t } = useI18n()
+const { t, lang } = useI18n()
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
@@ -361,8 +353,13 @@ const activeConnID = computed(() => workspaceStore.activeConnID)
 const currentDB = computed(() => workspaceStore.currentDB)
 const totalKeys = computed(() => workspaceStore.totalKeys)
 const keyDisplayMode = computed(() => settingsStore.keyDisplayMode || 'tree')
-const session = computed(() => mapSessionForDisplay(workspaceStore.activeSession))
-const displaySessions = computed(() => workspaceStore.displaySessions.map(mapSessionForDisplay))
+const displaySessions = computed(() => workspaceStore.filteredSessions)
+const session = computed(() => displaySessions.value.find(item => item.id === workspaceStore.activeSessionId))
+const emptyLabel = computed(() => lang.value === 'en'
+  ? 'No matches among loaded keys. Check filters or load metadata.'
+  : '已加载的 Key 中无匹配项，请检查筛选条件或补充元数据。')
+watch(() => workspaceStore.keyFilterScope, () => workspaceStore.applyKeyFilter(null))
+watch(displaySessions, () => workspaceStore.pruneFilteredSelection())
 const activeConn = computed(() => connectionsStore.connections.find(c => c.id === activeConnID.value))
 const favoriteKeys = computed(() => workspaceStore.favoriteKeys)
 const recentKeyList = computed(() => workspaceStore.recentKeyList)
@@ -408,7 +405,6 @@ const moreMenu = ref({ visible: false, x: 0, y: 0, mode: 'more' })
 const renamePrefix = ref('')
 const renameFrom = ref('')
 const renameInputRef = ref(null)
-const ttlInput = ref('3600')
 // 目标实例当前所在 DB，展示成 name[db]
 const targetDBs = ref({})
 // 只列出已连接的其他实例，未连接的没法直接写数据
@@ -599,7 +595,8 @@ function openMoreMenu(event) {
   moreMenu.value = { visible: true, x: rect.left, y: rect.top - 8, mode: 'more' }
 }
 
-function closeMoreMenu() {
+function closeMoreMenu(event) {
+  if (moreMenu.value.mode === 'ttl' && event?.target?.closest?.('.confirmation-overlay')) return
   moreMenu.value.visible = false
 }
 
@@ -797,9 +794,13 @@ function openBatchDelete(event) {
 function openBatchTTL(event) {
   if (!workspaceStore.selectedKeys.length) return
   const rect = event.currentTarget.getBoundingClientRect()
-  ttlInput.value = '3600'
-  moreMenu.value = { visible: true, x: rect.left, y: rect.top - 8, mode: 'ttl' }
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - 314))
+  moreMenu.value = { visible: true, x: left, y: rect.top - 8, mode: 'ttl' }
 }
+
+watch([activeConnID, currentDB, readOnly, () => workspaceStore.selectedKeys], () => {
+  if (moreMenu.value.mode === 'ttl') closeMoreMenu()
+})
 
 async function confirmBatchDelete() {
   const count = workspaceStore.selectedKeys.length
@@ -813,19 +814,12 @@ async function confirmBatchDelete() {
   }
 }
 
-async function applyBatchTTL() {
-  const ttl = Number(String(ttlInput.value || '').trim())
-  if (!Number.isFinite(ttl) || ttl === 0 || ttl < -1) {
-    connectionsStore.showGlobalToast(t('keyTree.batchTTLInvalid'), false)
-    return
+async function applyBatchTTL(input) {
+  const result = await workspaceStore.batchSetTTLSelected(input)
+  if (result?.success && !result.stale) {
+    connectionsStore.showGlobalToast(t('keyTree.batchTTLOk', { n: result.affected }), true)
   }
-  closeMoreMenu()
-  const result = await workspaceStore.batchSetTTLSelected(Math.trunc(ttl))
-  if (result?.success) {
-    connectionsStore.showGlobalToast(t('keyTree.batchTTLOk').replace('{n}', result.affected), true)
-  } else {
-    connectionsStore.showGlobalToast(result?.message || t('keyTree.batchTTL'), false)
-  }
+  return result
 }
 
 // 选中 key 的公共前缀（按最后一个 : 截断，保证 key 名不被吃掉）
@@ -873,27 +867,6 @@ async function switchDB(db) {
   const result = await workspaceStore.switchDB(parseInt(db))
   if (result?.cancelled) return
   await workspaceStore.search('*')
-}
-
-function buildFlatTree(keys = []) {
-  return keys.map(key => ({
-    label: key.name,
-    fullPath: key.name,
-    isLeaf: true,
-    keyType: key.type,
-    ttl: key.ttl,
-    children: [],
-    count: 1,
-  }))
-}
-
-function mapSessionForDisplay(source) {
-  if (!source) return source
-  const keys = source.keys || []
-  return {
-    ...source,
-    treeData: keyDisplayMode.value === 'flat' ? buildFlatTree(keys) : buildKeyTree(keys),
-  }
 }
 
 function expandVisibleTree() {

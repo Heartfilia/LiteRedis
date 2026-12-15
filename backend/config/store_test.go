@@ -219,8 +219,8 @@ func TestReorderRejectsDuplicateNameInGroup(t *testing.T) {
 	}
 
 	err = ReorderConnections([]ConnectionOrderItem{
-		{ID: a.ID, Group: "A", SortOrder: 0},
-		{ID: b.ID, Group: "A", SortOrder: 1},
+		{ID: a.ID, Group: "A", SortOrder: 0, UpdatedAt: a.UpdatedAt},
+		{ID: b.ID, Group: "A", SortOrder: 1, UpdatedAt: b.UpdatedAt},
 	})
 	if err == nil {
 		t.Fatal("expected moving into a group with the same name to be rejected")
@@ -239,8 +239,8 @@ func TestReorderRejectsDuplicateNameInGroup(t *testing.T) {
 
 	// 同组内排序（不改分组）不应被挡
 	if err := ReorderConnections([]ConnectionOrderItem{
-		{ID: a.ID, Group: "A", SortOrder: 0},
-		{ID: b.ID, Group: "B", SortOrder: 1},
+		{ID: a.ID, Group: "A", SortOrder: 0, UpdatedAt: a.UpdatedAt},
+		{ID: b.ID, Group: "B", SortOrder: 1, UpdatedAt: b.UpdatedAt},
 	}); err != nil {
 		t.Fatalf("plain reorder should be allowed: %v", err)
 	}

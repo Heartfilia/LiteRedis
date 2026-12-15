@@ -9,6 +9,21 @@ permissions:
   contents: read
 
 jobs:
+  windows-shared-config:
+    name: Windows shared configuration
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Exercise LockFileEx with independent processes
+        shell: pwsh
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'literedis-config'
+          go test -count=1 -timeout 120s -v -run '^TestShared' ./backend/config
+
   test:
     name: Vet and test
     runs-on: ubuntu-latest

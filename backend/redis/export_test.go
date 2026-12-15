@@ -180,7 +180,7 @@ func TestWriteExportedKeyRespectsOverwrite(t *testing.T) {
 func TestFormatExportCommands(t *testing.T) {
 	entries := []config.ExportedKey{
 		{Key: "user:1", Type: "string", String: "a\"b", TTL: 60},
-		{Key: "cart:1", Type: "hash", Hash: map[string]string{"f": "v"}},
+		{Key: "cart:1", Type: "hash", TTL: -1, Hash: map[string]string{"f": "v"}},
 	}
 	output := FormatExportCommands(entries)
 	wants := []string{

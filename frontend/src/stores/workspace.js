@@ -1,11 +1,13 @@
 import { defineStore } from 'pinia'
 import { scanKeys, getValue, getKeyInfo, deleteKey, renameKey, setTTL, selectDB, dbSize, createKey, batchDeleteKeys, batchSetKeysTTL, batchRenamePrefix } from '../api/wails.js'
 import { buildKeyTree } from '../utils/keyTree.js'
+import { projectKeySession } from '../utils/keyFilter.js'
 import { useSettingsStore } from './settings.js'
 import { useConnectionsStore } from './connections.js'
 import { isConnectionErrorMessage, formatConnectionLostMessage } from '../utils/connection.js'
 import { confirmDiscardEdits, hasUnsavedEdits } from '../utils/editSafety.js'
 import { confirmProductionOperation } from '../utils/productionSafety.js'
+import { resolveTTL } from '../utils/ttl.js'
 
 function ensureConnSearchEntry(entry) {
   if (Array.isArray(entry)) {
@@ -91,6 +93,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     return {
       activeConnID: null,
+      activeConfigInvalidated: false,
       // 打开过的连接（标签栏），关闭标签不会断开连接
       openTabs: [],
       activeConnName: '',
@@ -100,11 +103,13 @@ export const useWorkspaceStore = defineStore('workspace', {
       keepPrevSearch: false,
       searchSessions: [],
       activeSessionId: null,
+      keyFilter: null,
 
       selectedKey: null,
       // 多选模式：批量删除 / 批量设置 TTL
       selectionMode: false,
       selectedKeys: [],
+      ttlRevision: 0, // Re-arm the countdown even when setting the same duration again.
       // Shift 连选的锚点
       selectionAnchor: null,
       // 收藏持久化到 localStorage按；最近访问只存在内存里，关闭应用即清空
@@ -165,8 +170,22 @@ export const useWorkspaceStore = defineStore('workspace', {
         // 合并模式：只展示非 * 的搜索结果（* 作为"全量刷新"不显示在合并列表里）
         return state.searchSessions.filter(s => (s.pattern || '*') !== '*')
       }
-      const s = state.searchSessions[0]
+      const s = state.activeSession
       return s ? [s] : []
+    },
+
+    keyFilterScope() {
+      return JSON.stringify([this.activeConnID, this.currentDB, this.keepPrevSearch,
+        this.activeSessionId, this.displaySessions.map(session => session.id)])
+    },
+
+    filteredSessions() {
+      const flat = useSettingsStore().keyDisplayMode === 'flat'
+      return this.displaySessions.map(session => projectKeySession(session, this.keyFilter, flat))
+    },
+
+    filteredKeyNames() {
+      return new Set(this.filteredSessions.flatMap(session => session.keys.map(key => key.name)))
     },
   },
 
@@ -181,6 +200,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         db: this.currentDB,
         key: options.key ?? null,
         requireSelectedKey: options.requireSelectedKey === true,
+        selection: this._selectionSequence,
       }
       this._requestTokens[scope] = sequence
       return token
@@ -191,7 +211,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (token.epoch !== this._requestEpoch) return false
       if (this._requestTokens[token.scope] !== token.sequence) return false
       if (this.activeConnID !== token.connID || this.currentDB !== token.db) return false
-      if (token.requireSelectedKey && this.selectedKey !== token.key) return false
+      if (token.requireSelectedKey && (this.selectedKey !== token.key || this._selectionSequence !== token.selection)) return false
       return true
     },
 
@@ -233,18 +253,24 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
     },
 
-    applyConnectionLostState(connId, message) {
-      if (!connId || this.activeConnID !== connId) return
-      if (hasUnsavedEdits()) return // Keep the mounted editor and its draft after network loss.
+    applyConnectionLostState(connId, message, configChanged = false) {
+      if (!connId) return
+      if (configChanged) this.invalidateConnState(connId)
+      if (this.activeConnID !== connId) return
+      if (configChanged) {
+        this.activeConfigInvalidated = true
+        this.clearSelection()
+      }
       this._invalidateRequests()
       this.searchSessions = this.searchSessions.map(session => ({
         ...session,
         loading: false,
         error: message || session.error || null,
       }))
-      this.keyValue = null
       this.keyValueLoading = false
       this.keyValueRefreshing = false
+      if (hasUnsavedEdits()) return // Keep the mounted editor, but reject late responses.
+      this.keyValue = null
       this.keyValueError = message
       this._loadingKey = null
     },
@@ -398,7 +424,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.selectedKeys = []
       this.selectionAnchor = null
       // 保存当前连接的状态快照
-      if (this.activeConnID) {
+      if (this.activeConnID && !this.activeConfigInvalidated) {
         this.connStates[this.activeConnID] = {
           currentDB: this.currentDB,
           totalKeys: this.totalKeys,
@@ -414,6 +440,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
 
       this.activeConnID = id
+      this.activeConfigInvalidated = false
       this.activeConnName = name
       this._loadingKey = null
       if (id && !this.openTabs.includes(id)) {
@@ -843,6 +870,7 @@ export const useWorkspaceStore = defineStore('workspace', {
      */
     async selectKey(key, options = {}) {
       if (!await confirmDiscardEdits()) return
+      if (options.sourceRequest && !this._isRequestCurrent(options.sourceRequest)) return
       const preserveCurrentValue = options?.preserveCurrentValue === true
       this._selectionSequence++
       // 立即切换选中状态，让 UI 即时响应
@@ -935,7 +963,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     toggleKeySelection(key) {
-      if (!key) return
+      if (!key || (this.keyFilter && !this.filteredKeyNames.has(key))) return
       const index = this.selectedKeys.indexOf(key)
       if (index === -1) {
         this.selectedKeys = [...this.selectedKeys, key]
@@ -947,7 +975,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     // 整目录勾选：全部已选则取消，否则全选
     toggleKeysSelection(keys) {
-      const list = Array.isArray(keys) ? keys.filter(Boolean) : []
+      const list = Array.isArray(keys) ? keys.filter(key => key && (!this.keyFilter || this.filteredKeyNames.has(key))) : []
       if (!list.length) return
       const selected = this.selectedKeySet
       const allSelected = list.every(key => selected.has(key))
@@ -976,11 +1004,25 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.selectedKeys = Array.from(next)
     },
 
+    applyKeyFilter(filter) {
+      this.keyFilter = filter
+      this.clearSelection()
+    },
+
+    // Changes to TTL, metadata or pages can hide a previously selected key.
+    pruneFilteredSelection() {
+      if (!this.selectedKeys.length && !this.selectionAnchor) return
+      const allowed = this.filteredKeyNames
+      const next = this.selectedKeys.filter(key => allowed.has(key))
+      if (next.length !== this.selectedKeys.length) this.selectedKeys = next
+      if (!allowed.has(this.selectionAnchor)) this.selectionAnchor = null
+    },
+
     // 当前屏幕上可见的叶子 key 顺序，用于 Shift 连选
     visibleLeafKeys() {
       const order = []
       if (useSettingsStore().keyDisplayMode === 'flat') {
-        for (const session of this.displaySessions) {
+        for (const session of this.filteredSessions) {
           for (const item of session.keys || []) {
             if (item?.name) order.push(item.name)
           }
@@ -999,7 +1041,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           }
         }
       }
-      for (const session of this.displaySessions) {
+      for (const session of this.filteredSessions) {
         walk(session.treeData, 0)
       }
       return order
@@ -1033,23 +1075,34 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
     },
 
+    _canWriteSelection(keys, connID, db, epoch, environment) {
+      const connections = useConnectionsStore()
+      const current = connections.connections.find(item => item.id === connID)
+      return !this.activeConfigInvalidated && !this._requestTokens.switchDB && epoch === this._requestEpoch &&
+        connID === this.activeConnID && db === this.currentDB && current?.environment === environment &&
+        !connections.isReadOnly(connID) && keys.length === this.selectedKeys.length &&
+        keys.every((key, i) => key === this.selectedKeys[i] && (!this.keyFilter || this.filteredKeyNames.has(key)))
+    },
+
     async batchDeleteSelected() {
       const keys = [...this.selectedKeys]
       if (!keys.length || !this.activeConnID) return { success: false }
       const connID = this.activeConnID
       const db = this.currentDB
       const connection = useConnectionsStore().connections.find(item => item.id === connID)
+      const epoch = this._requestEpoch
+      const environment = connection?.environment
       if (!await confirmProductionOperation(connection, db, 'delete', keys.length)) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
       if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
       try {
         const result = await batchDeleteKeys(connID, keys)
         if (!result?.success) {
           useConnectionsStore().showGlobalToast(result?.message || 'Batch delete failed', false)
           return result || { success: false }
         }
-        if (connID !== this.activeConnID || db !== this.currentDB) return result
+        if (epoch !== this._requestEpoch || connID !== this.activeConnID || db !== this.currentDB) return { ...result, stale: true }
         this._dropKeysFromSessions(keys)
         this.totalKeys = Math.max(0, (this.totalKeys || 0) - (result.affected || 0))
         this.selectedKeys = []
@@ -1060,36 +1113,43 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
     },
 
-    async batchSetTTLSelected(ttlSec) {
+    async batchSetTTLSelected(input) {
+      if (resolveTTL(input) === null) return { success: false, code: 'invalid_ttl' }
       const keys = [...this.selectedKeys]
       if (!keys.length || !this.activeConnID) return { success: false }
       const connID = this.activeConnID
       const db = this.currentDB
+      const epoch = this._requestEpoch
+      const isCurrent = () => epoch === this._requestEpoch && connID === this.activeConnID && db === this.currentDB
       const connection = useConnectionsStore().connections.find(item => item.id === connID)
+      const environment = connection?.environment
+      const sameSelection = () => this._canWriteSelection(keys, connID, db, epoch, environment)
       if (!await confirmProductionOperation(connection, db, 'ttl', keys.length)) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!isCurrent() || !sameSelection()) return { success: false, cancelled: true }
       if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!isCurrent() || !sameSelection()) return { success: false, cancelled: true }
+      const ttlSec = resolveTTL(input)
+      if (ttlSec === null) return { success: false, code: 'invalid_ttl' }
       try {
         const result = await batchSetKeysTTL(connID, keys, ttlSec)
-        if (!result?.success) {
-          useConnectionsStore().showGlobalToast(result?.message || 'Batch TTL failed', false)
-          return result || { success: false }
+        if (!result?.success) return result || { success: false }
+        // Counts alone cannot tell us which keys were missing or already persistent.
+        if (result.affected !== keys.length || result.failed > 0) {
+          return { ...result, success: false, code: 'incomplete_ttl' }
         }
-        if (connID !== this.activeConnID || db !== this.currentDB) return result
-        const nextTTL = ttlSec < 0 ? -1 : ttlSec
+        if (!isCurrent()) return { ...result, stale: true }
         const target = new Set(keys)
         this.searchSessions = this.searchSessions.map(session => {
-          const nextKeys = session.keys.map(item => (target.has(item?.name) ? { ...item, ttl: nextTTL } : item))
+          const nextKeys = session.keys.map(item => (target.has(item?.name) ? { ...item, ttl: ttlSec } : item))
           return { ...session, keys: nextKeys, treeData: buildKeyTree(nextKeys) }
         })
         if (this.keyValue && target.has(this.keyValue.key)) {
-          this.keyValue = { ...this.keyValue, ttl: nextTTL }
+          this.keyValue.ttl = ttlSec
+          this.ttlRevision++
         }
-        this.selectedKeys = []
+        if (sameSelection()) this.selectedKeys = []
         return result
       } catch (e) {
-        useConnectionsStore().showGlobalToast(e?.message || String(e), false)
         return { success: false, message: e?.message || String(e) }
       }
     },
@@ -1100,17 +1160,19 @@ export const useWorkspaceStore = defineStore('workspace', {
       const connID = this.activeConnID
       const db = this.currentDB
       const connection = useConnectionsStore().connections.find(item => item.id === connID)
+      const epoch = this._requestEpoch
+      const environment = connection?.environment
       if (!await confirmProductionOperation(connection, db, 'rename', keys.length)) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
       if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (connID !== this.activeConnID || db !== this.currentDB || JSON.stringify(keys) !== JSON.stringify(this.selectedKeys)) return { success: false, cancelled: true }
+      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
       try {
         const result = await batchRenamePrefix(connID, keys, oldPrefix, newPrefix)
         if (!result?.success) {
           useConnectionsStore().showGlobalToast(result?.message || 'Batch rename failed', false)
           return result || { success: false }
         }
-        if (connID !== this.activeConnID || db !== this.currentDB) return result
+        if (epoch !== this._requestEpoch || connID !== this.activeConnID || db !== this.currentDB) return { ...result, stale: true }
         this.selectedKeys = []
         // key 名称变了，重新拉一次当前搜索，保证列表与实际一致
         const pattern = this.activeSession?.pattern
@@ -1123,10 +1185,13 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async deleteCurrentKey() {
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!this.selectedKey || !this.activeConnID) return
+      if (!this.selectedKey || !this.activeConnID || this._requestTokens.deleteKey || this._requestTokens.switchDB) return { success: false, cancelled: true }
       const deletedKey = this.selectedKey
       const request = this._beginRequest('deleteKey', { key: deletedKey, requireSelectedKey: true })
+      if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
+        this._finishRequest(request)
+        return { success: false, cancelled: true }
+      }
       let result
       try {
         result = await deleteKey(request.connID, deletedKey)
@@ -1178,52 +1243,65 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async renameCurrentKey(newKey) {
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!this.selectedKey || !this.activeConnID) return
       const oldKey = this.selectedKey
+      if (!oldKey || !this.activeConnID || !newKey?.trim() || newKey === oldKey || this._requestTokens.renameKey || this._requestTokens.switchDB) {
+        return { success: false, cancelled: true }
+      }
       const request = this._beginRequest('renameKey', { key: oldKey, requireSelectedKey: true })
-      const result = await renameKey(request.connID, oldKey, newKey)
-      if (!this._isRequestCurrent(request)) return { ...result, stale: true }
-      if (!result.success && isConnectionErrorMessage(result.message)) {
-        const failure = await this._handleConnectionFailure(result.message)
-        this._finishRequest(request)
-        return failure
-      }
-      if (result.success) {
-        if (this.activeSession) {
-          await this.search(this.activeSession.pattern)
-          if (!this._isRequestCurrent(request)) {
-            this._finishRequest(request)
-            return { ...result, stale: true }
-          }
+      try {
+        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
+          return { success: false, cancelled: true }
         }
-        this.selectedKey = newKey
-        await this.selectKey(newKey)
+        const result = await renameKey(request.connID, oldKey, newKey)
+        if (!this._isRequestCurrent(request)) return { ...result, stale: true }
+        if (!result?.success) {
+          if (result?.code !== 'outcome_unknown' && result?.code !== 'partial_possible' && isConnectionErrorMessage(result?.message)) {
+            return await this._handleConnectionFailure(result.message) || result
+          }
+          return result
+        }
+        // Patch every matching session without discarding loaded pages or starting a new SCAN.
+        const info = this.searchSessions.flatMap(session => session.keys).find(item => item.name === oldKey)
+        this.searchSessions = this.searchSessions.map(session => {
+          const keys = session.keys.filter(item => item.name !== oldKey)
+          return { ...session, keys, treeData: buildKeyTree(keys) }
+        })
+        this.clearSelection()
+        this._upsertKeyIntoSessions({ type: this.keyValue?.type, ttl: this.keyValue?.ttl, ...info, name: newKey })
+        await this.selectKey(newKey, { sourceRequest: request })
+        return result
+      } finally {
+        this._finishRequest(request)
       }
-      this._finishRequest(request)
-      return result
     },
 
-    async updateTTL(ttlSec) {
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!this.selectedKey || !this.activeConnID) return
+    async updateTTL(input) {
+      if (resolveTTL(input) === null) return { success: false, code: 'invalid_ttl' }
+      if (!this.selectedKey || !this.activeConnID) return { success: false }
       const key = this.selectedKey
       const request = this._beginRequest('setTTL', { key, requireSelectedKey: true })
-      const result = await setTTL(request.connID, key, ttlSec)
-      if (!this._isRequestCurrent(request)) return { ...result, stale: true }
-      if (!result.success && isConnectionErrorMessage(result.message)) {
-        const failure = await this._handleConnectionFailure(result.message)
+      try {
+        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) return { success: false, cancelled: true }
+        const ttlSec = resolveTTL(input)
+        if (ttlSec === null) return { success: false, code: 'invalid_ttl' }
+        const result = await setTTL(request.connID, key, ttlSec)
+        if (!this._isRequestCurrent(request)) return { ...result, stale: true }
+        if (!result?.success) {
+          if (result?.code === 'outcome_unknown' || result?.code === 'partial_possible') return result
+          if (isConnectionErrorMessage(result?.message)) {
+            await useConnectionsStore().handleConnectionFailure(request.connID, result.message)
+          }
+          return result || { success: false }
+        }
+        if (this.keyValue?.key === key) {
+          this.keyValue.ttl = ttlSec
+          this.ttlRevision++
+        }
+        this._updateKeyMetadata(key, { ttl: ttlSec })
+        return result
+      } finally {
         this._finishRequest(request)
-        return failure
       }
-      if (result.success && this.keyValue) {
-        this.keyValue.ttl = ttlSec
-        this._updateKeyMetadata(this.selectedKey, {
-          ttl: Number.isFinite(ttlSec) && ttlSec > 0 ? ttlSec : -1,
-        })
-      }
-      this._finishRequest(request)
-      return result
     },
 
     async createKey(req) {

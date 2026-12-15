@@ -15,7 +15,9 @@ for (const language of ['zh', 'en']) {
       const ws = useWorkspaceStore()
       ws.activeConnID = 'production'
       ws.currentDB = 4
-      ws.selectedKeys = ['order:1', 'order:2']
+      ws.searchSessions = [{ id: 'orders', pattern: 'order:*', keys: ['order:1', 'order:2'].map(name => ({ name, type: 'string', ttl: -1 })) }]
+      ws.activeSessionId = 'orders'
+      window.__selectOrders = () => ws.toggleKeysSelection(['order:1', 'order:2'])
       window.__productionCalls = []
       const original = window.go.main.App
       window.go.main.App = new Proxy(original, { get(target, method) {
@@ -27,6 +29,8 @@ for (const language of ['zh', 'en']) {
     await expect(page.locator('.conn-main .environment-badge')).toHaveText('P')
     await expect(page.locator('.conn-main .environment-badge')).toHaveAttribute('title', language === 'zh' ? '连接环境: 生产' : 'Connection environment: Production')
     await expect(page.locator('.connection-context')).toHaveCount(0)
+    // Changing DB/search clears the previous selection before users can select rows.
+    await page.evaluate(() => window.__selectOrders())
     await page.evaluate(() => { void window.__deleteProduction() })
     const dialog = page.getByRole('alertdialog')
     await expect(dialog).toContainText('Orders')

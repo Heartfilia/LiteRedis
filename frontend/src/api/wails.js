@@ -31,7 +31,7 @@ async function callGo(method, ...args) {
   if (method.startsWith('ExecuteRedisCommand') && consoleVerificationRead.test(args[1] + ' ')) {
     try { return await invoke() } catch { return { success: false, code: 'read_failed', error: '读取失败，请检查连接' } }
   }
-  if (method === 'SetStringChecked' || method === 'HSetChecked') return guardedWrite(method, [args[0], args[2]], invoke)
+  if (method === 'SetStringChecked' || method === 'HSetChecked' || method === 'LRemoveAtChecked') return guardedWrite(method, [args[0], args[2]], invoke)
   if (method === 'CreateKey') return guardedWrite(method, [args[0], args[1].key.trim()], invoke)
   if (writes.has(method)) return guardedWrite(method, args, invoke, wholeConnectionWrites.has(method))
   const result = await invoke()
@@ -109,6 +109,7 @@ export const hDel = (connID, key, field) => callGo('HDel', connID, key, field)
 export const lPush = (connID, key, value) => callGo('LPush', connID, key, value)
 export const rPush = (connID, key, value) => callGo('RPush', connID, key, value)
 export const lSet = (connID, key, index, value) => callGo('LSet', connID, key, index, value)
+export const lRemoveAtChecked = (connID, db, key, index, expected) => callGo('LRemoveAtChecked', connID, db, key, index, expected)
 export const lRem = (connID, key, count, value) => callGo('LRem', connID, key, count, value)
 export const sAdd = (connID, key, member) => callGo('SAdd', connID, key, member)
 export const sRem = (connID, key, member) => callGo('SRem', connID, key, member)
@@ -153,3 +154,5 @@ export const diagnoseConnection = (cfg) => callGo('DiagnoseConnection', cfg)
 
 export const diagnoseConnectionWithID = (requestID, cfg) => callGo('DiagnoseConnectionWithID', requestID, cfg)
 export const cancelConnectionDiagnosis = (requestID) => callGo('CancelConnectionDiagnosis', requestID)
+
+export const syncConnections = (previousDB) => callGo('SyncConnections', previousDB)

@@ -206,6 +206,10 @@ export function ImportKeysFromFile(arg1, arg2) {
   return window['go']['main']['App']['ImportKeysFromFile'](arg1, arg2);
 }
 
+export function InspectLoadedKeys(arg1, arg2, arg3) {
+  return window['go']['main']['App']['InspectLoadedKeys'](arg1, arg2, arg3);
+}
+
 export function IsConnected(arg1) {
   return window['go']['main']['App']['IsConnected'](arg1);
 }
@@ -216,6 +220,10 @@ export function LPush(arg1, arg2, arg3) {
 
 export function LRem(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['LRem'](arg1, arg2, arg3, arg4);
+}
+
+export function LRemoveAtChecked(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['LRemoveAtChecked'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function LSet(arg1, arg2, arg3, arg4) {
@@ -260,6 +268,10 @@ export function PushCommandHistory(arg1) {
 
 export function RPush(arg1, arg2, arg3) {
   return window['go']['main']['App']['RPush'](arg1, arg2, arg3);
+}
+
+export function ReadKeyForCompare(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ReadKeyForCompare'](arg1, arg2, arg3);
 }
 
 export function RegenerateLocalAPIToken() {
@@ -344,6 +356,10 @@ export function StartUpdate() {
 
 export function StopPubSub(arg1) {
   return window['go']['main']['App']['StopPubSub'](arg1);
+}
+
+export function SyncConnections(arg1) {
+  return window['go']['main']['App']['SyncConnections'](arg1);
 }
 
 export function TestConnection(arg1) {

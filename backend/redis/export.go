@@ -226,6 +226,8 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 	if current.Type != entry.Type || current.Count != info.Count {
 		return entry, fmt.Errorf("key %q 在导出期间发生变化，请暂停写入后重试", key)
 	}
+	// 分页可能耗时数秒。以读取结束时的剩余时间为准，不能把旧 TTL 重新赋给目标。
+	entry.TTL = current.TTL
 	var count int
 	switch entry.Type {
 	case "string":
@@ -260,7 +262,9 @@ func exportKeyInfo(ctx context.Context, client redis.UniversalClient, key string
 		return config.RedisKey{}, err
 	}
 	pipe := client.Pipeline()
-	ttl := pipe.TTL(ctx, key)
+	// Redis TTL 会四舍五入。用 PTTL 向下取整以兼容文件中的相对秒数，
+	// 不足 1 秒按即将过期处理，不延长到下一秒或转换为永久。
+	ttl := pipe.PTTL(ctx, key)
 	var count *redis.IntCmd
 	switch kind {
 	case "string": // STRLEN 在读取 string 内容前单独查询。
@@ -287,6 +291,9 @@ func exportKeyInfo(ctx context.Context, client redis.UniversalClient, key string
 	if info.TTL == -2 {
 		return info, fmt.Errorf("key %q 在导出期间已删除", key)
 	}
+	if info.TTL < -2 {
+		return info, fmt.Errorf("key %q 的 TTL 超出支持范围", key)
+	}
 	if count != nil {
 		info.Count = count.Val()
 	}
@@ -300,6 +307,23 @@ func ExportKeysToWriter(ctx context.Context, client redis.UniversalClient, keys 
 }
 
 func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClient, keys []string, format string, out io.Writer, maxBytes int64, onKey func(string)) error {
+	return ExportKeysWithOptions(ctx, client, keys, format, out, maxBytes, ExportOptions{
+		OnKey: func(key string, written bool) {
+			if written && onKey != nil {
+				onKey(key)
+			}
+		},
+	})
+}
+
+type ExportOptions struct {
+	// 首次发现无法回导的 JSON 条目时调用一次。true 仅导出可回导项，
+	// false 继续完整导出；返回错误可取消。nil 保留原有的纯导出行为。
+	ChooseRestorableOnly func(key string) (bool, error)
+	OnKey                func(key string, written bool)
+}
+
+func ExportKeysWithOptions(ctx context.Context, client redis.UniversalClient, keys []string, format string, out io.Writer, maxBytes int64, opts ExportOptions) error {
 	if len(keys) == 0 || len(keys) > ExportMaxKeys {
 		return fmt.Errorf("导出 key 数必须为 1 到 %d", ExportMaxKeys)
 	}
@@ -318,7 +342,9 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 	// 命令导出按行写入，缓冲避免每个元素都触发磁盘系统调用。
 	buffer := bufio.NewWriterSize(w, 64<<10)
 	encoder := json.NewEncoder(buffer)
-	for i, key := range keys {
+	written := 0
+	check := newExportRestoreCheck(opts.ChooseRestorableOnly)
+	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -326,10 +352,26 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 		if err != nil {
 			return &ExportKeyError{Key: key, Err: err}
 		}
+		skip := entry.TTL == 0
+		if !commands && !skip {
+			skip, err = check.skip(entry)
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		if skip {
+			if opts.OnKey != nil {
+				opts.OnKey(key, false)
+			}
+			continue
+		}
 		if commands {
 			err = writeExportCommands(buffer, []config.ExportedKey{entry}, false)
 		} else {
-			if i > 0 {
+			if written > 0 {
 				if _, err := io.WriteString(buffer, ",\n"); err != nil {
 					return err
 				}
@@ -342,9 +384,13 @@ func ExportKeysToWriterProgress(ctx context.Context, client redis.UniversalClien
 		if err := buffer.Flush(); err != nil {
 			return err
 		}
-		if onKey != nil {
-			onKey(key)
+		written++
+		if opts.OnKey != nil {
+			opts.OnKey(key, true)
 		}
+	}
+	if written == 0 {
+		return errors.New("所有 Key 均已跳过（剩余 TTL 不足 1 秒或不符合回导限制），未保存文件")
 	}
 	if !commands {
 		if _, err := io.WriteString(buffer, exportJSONFooter); err != nil {
@@ -387,7 +433,7 @@ func (w *exportBudgetWriter) Write(p []byte) (int, error) {
 }
 
 // WriteExportedKey 把导出的 key 写回（用于跨实例复制）。
-// overwrite=false 时目标已存在则跳过，返回 false。
+// 目标已存在且不覆盖，或源数据已过期时跳过，返回 false。
 func WriteExportedKey(ctx context.Context, client redis.UniversalClient, entry config.ExportedKey, overwrite bool) (bool, error) {
 	if entry.TTL == -2 {
 		return false, nil
@@ -395,6 +441,10 @@ func WriteExportedKey(ctx context.Context, client redis.UniversalClient, entry c
 	// 所有内容先校验，不能先删目标再发现导入数据无效。
 	if err := validateExportedKey(entry); err != nil {
 		return false, &InvalidExportError{Err: err}
+	}
+	// 旧格式和 v2 文件都可能包含 ttl:0；该条目不是删除目标的指令。
+	if entry.TTL == 0 {
+		return false, nil
 	}
 	return writeStagedExport(ctx, client, entry, overwrite)
 }
@@ -581,6 +631,9 @@ func writeExportCommands(out io.Writer, entries []config.ExportedKey, header boo
 	for _, entry := range entries {
 		if builder.err != nil {
 			return builder.err
+		}
+		if entry.TTL <= 0 && entry.TTL != -1 {
+			continue
 		}
 		builder.WriteString("\n# " + quoteRedisArg(entry.Key) + " (" + quoteRedisArg(entry.Type) + ")\n")
 		switch entry.Type {

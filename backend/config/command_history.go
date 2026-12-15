@@ -6,10 +6,7 @@ const commandHistoryLimit = 100
 
 // GetCommandHistory 读取持久化的命令历史（最近执行的在前）
 func GetCommandHistory() []string {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return []string{}
 	}
@@ -28,13 +25,11 @@ func AppendCommandHistory(command string) error {
 		return nil
 	}
 
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 	history := make([]string, 0, commandHistoryLimit)
 	history = append(history, command)
 	for _, item := range store.Settings.CommandHistory {
@@ -52,13 +47,11 @@ func AppendCommandHistory(command string) error {
 
 // ClearCommandHistory 清空命令历史
 func ClearCommandHistory() error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 	if len(store.Settings.CommandHistory) == 0 {
 		return nil
 	}

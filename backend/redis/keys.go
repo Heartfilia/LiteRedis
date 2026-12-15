@@ -525,10 +525,18 @@ func RenameKeysPrefix(ctx context.Context, client redis.UniversalClient, keys []
 	return renamed, nil
 }
 
-// SetKeysTTL 批量设置过期时间；ttlSec < 0 表示移除过期时间（PERSIST）
+// Never pass zero to EXPIRE: Redis interprets it as a deletion, not persistence.
+func validateKeyTTL(seconds int64) error {
+	if seconds != -1 && (seconds <= 0 || seconds > math.MaxInt64/int64(time.Second)) {
+		return &InvalidExportError{Err: errors.New("TTL must be -1 or a positive number of seconds within the supported duration")}
+	}
+	return nil
+}
+
+// SetKeysTTL 批量设置过期时间；-1 表示移除过期时间（PERSIST）
 func SetKeysTTL(ctx context.Context, client redis.UniversalClient, keys []string, ttlSec int64) (int, error) {
-	if ttlSec > math.MaxInt64/int64(time.Second) {
-		return 0, &InvalidExportError{Err: errors.New("TTL exceeds supported duration")}
+	if err := validateKeyTTL(ttlSec); err != nil {
+		return 0, err
 	}
 	applied := 0
 	ttl := time.Duration(ttlSec) * time.Second
@@ -563,20 +571,40 @@ func SetKeysTTL(ctx context.Context, client redis.UniversalClient, keys []string
 	return applied, nil
 }
 
-// RenameKey 重命名 key
+// RenameKey keeps the existence check and rename atomic, as in batch rename.
 func RenameKey(ctx context.Context, client redis.UniversalClient, oldKey, newKey string) error {
-	return client.Rename(ctx, oldKey, newKey).Err()
+	if oldKey == newKey || strings.TrimSpace(newKey) == "" {
+		return &InvalidExportError{Err: errors.New("a different non-empty key name is required")}
+	}
+	renamed, err := client.RenameNX(ctx, oldKey, newKey).Result()
+	if err == nil && !renamed {
+		return errKeyAlreadyExists
+	}
+	return err
 }
 
 // SetTTL 设置 key TTL（-1 表示永久，即 PERSIST）
 func SetTTL(ctx context.Context, client redis.UniversalClient, key string, ttlSec int64) error {
-	if ttlSec > math.MaxInt64/int64(time.Second) {
-		return &InvalidExportError{Err: errors.New("TTL exceeds supported duration")}
+	if err := validateKeyTTL(ttlSec); err != nil {
+		return err
 	}
-	if ttlSec < 0 {
-		return client.Persist(ctx, key).Err()
+	if ttlSec == -1 {
+		changed, err := client.Persist(ctx, key).Result()
+		if err != nil || changed {
+			return err
+		}
+		// PERSIST returns false for both a missing and an already persistent key.
+		ttl, err := client.TTL(ctx, key).Result()
+		if err != nil {
+			return &InvalidExportError{Err: fmt.Errorf("cannot confirm persistent key: %w", err)}
+		}
+		if ttl == -1 {
+			return nil
+		}
+	} else if changed, err := client.Expire(ctx, key, time.Duration(ttlSec)*time.Second).Result(); err != nil || changed {
+		return err
 	}
-	return client.Expire(ctx, key, time.Duration(ttlSec)*time.Second).Err()
+	return fmt.Errorf("key missing or changed; refresh before editing: %w", redis.TxFailedErr)
 }
 
 // CreateKey 创建指定类型的 key，并按需设置初始值和 TTL。
@@ -621,8 +649,11 @@ func CreateKey(ctx context.Context, client redis.UniversalClient, req config.Cre
 	default:
 		return &InvalidExportError{Err: fmt.Errorf("unsupported type: %s", keyType)}
 	}
-	if req.TTL > math.MaxInt64/int64(time.Second) || (keyType == "zset" && (math.IsNaN(req.Score) || math.IsInf(req.Score, 0))) {
-		return &InvalidExportError{Err: errors.New("invalid TTL or score")}
+	if err := validateKeyTTL(req.TTL); err != nil {
+		return err
+	}
+	if keyType == "zset" && (math.IsNaN(req.Score) || math.IsInf(req.Score, 0)) {
+		return &InvalidExportError{Err: errors.New("invalid score")}
 	}
 
 	created, err := createKeyScript.Run(

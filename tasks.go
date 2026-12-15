@@ -113,6 +113,8 @@ func (r *operationRun) finish(err error) {
 	}
 	if err != nil && r.task.State != "outcome_unknown" {
 		r.task.Message = err.Error()
+	} else if r.task.State == "completed" && r.task.Kind == "export" && r.task.Skipped > 0 {
+		r.task.Message = fmt.Sprintf("已跳过 %d 个 Key（剩余 TTL 不足 1 秒或不符合回导限制）", r.task.Skipped)
 	}
 }
 
@@ -141,12 +143,17 @@ func (a *App) CancelOperationTask(id string) bool {
 // batch runs sequentially: cancellation stops future items, never rolls back writes.
 func (r *operationRun) batch(keys []string, apply func(string) (bool, error, bool)) config.BatchKeyResult {
 	var lastErr error
+	shortTTL := 0
 	for _, key := range keys {
 		if err := r.ctx.Err(); err != nil {
 			lastErr = err
 			break
 		}
 		written, err, writeAttempted := apply(key)
+		// 导入和跨连接复制在发送前跳过 TTL=0，区别于目标已存在。
+		if !written && err == nil && !writeAttempted {
+			shortTTL++
+		}
 		r.step(key, written, err, writeAttempted)
 		if err != nil {
 			lastErr = err
@@ -158,6 +165,9 @@ func (r *operationRun) batch(keys []string, apply func(string) (bool, error, boo
 	r.finish(lastErr)
 	task := r.snapshot()
 	message := fmt.Sprintf("成功 %d，跳过 %d，失败 %d（处理 %d/%d）", task.Succeeded, task.Skipped, task.Failed, task.Processed, task.Total)
+	if shortTTL > 0 {
+		message += fmt.Sprintf("；其中 %d 个 Key 的剩余 TTL 不足 1 秒，未写入目标", shortTTL)
+	}
 	if task.State != "completed" {
 		message += "；任务已停止或存在失败，已执行操作不会回滚。请查看任务清单"
 	}

@@ -308,7 +308,7 @@
         v-else-if="searchResults === null ? (!hasMore && totalFields > 0) : (!searchHasMore && searchResults.length > 0)"
         class="load-more-hint"
       >
-        field:{{ searchResults === null ? totalFields : searchAllResults.length }}
+        field:{{ searchResults === null ? totalFields : searchResults.length }}
       </span>
     </div>
 
@@ -432,7 +432,6 @@ function startResizeField(e) {
 // 搜索状态
 const searchQuery   = ref('')
 const searchResults = ref(null)   // null = 无搜索; array of entries = 搜索结果
-const searchAllResults = ref([])
 const searchVisibleCount = ref(0)
 const searchAppliedQuery = ref('')
 const searchAppliedFuzzy = ref(false)
@@ -530,10 +529,10 @@ const filteredCalcLogs = computed(() => {
   if (calcLogFilter.value === 'all') return calcLogs.value
   return calcLogs.value.filter(log => log.tone === calcLogFilter.value)
 })
-const visibleSearchResults = computed(() => searchAllResults.value.slice(0, searchVisibleCount.value))
+const visibleSearchResults = computed(() => searchResults.value?.slice(0, searchVisibleCount.value) ?? [])
 const searchHasMore = computed(() =>
   searchResults.value !== null && (
-    searchVisibleCount.value < searchAllResults.value.length || searchBackendHasMore.value
+    searchVisibleCount.value < searchResults.value.length || searchBackendHasMore.value
   )
 )
 const canUseCalcSearchFilter = computed(() => searchQuery.value.trim().length > 0)
@@ -660,7 +659,6 @@ watch(() => props.keyValue, (kv) => {
     lastKey.value = ''
   }
   searchResults.value = null
-  searchAllResults.value = []
   searchVisibleCount.value = 0
   searchAppliedQuery.value = ''
   searchAppliedFuzzy.value = false
@@ -712,11 +710,11 @@ async function menuCopy() {
 }
 
 async function loadMore() {
-  if (valueLoading.value || !props.keyValue?.key) return
+  if (valueLoading.value || fieldSaving.value || expandSaving.value || !props.keyValue?.key) return
   if (searchResults.value !== null) {
-    if (searchVisibleCount.value < searchAllResults.value.length) {
+    if (searchVisibleCount.value < searchResults.value.length) {
       searchVisibleCount.value = Math.min(
-        searchAllResults.value.length,
+        searchResults.value.length,
         searchVisibleCount.value + searchPageSize.value,
       )
       return
@@ -736,7 +734,7 @@ async function loadMore() {
       searchNextCursor.value = page.nextCursor
       searchBackendHasMore.value = page.hasMore
       searchVisibleCount.value = Math.min(
-        searchAllResults.value.length,
+        searchResults.value.length,
         searchVisibleCount.value + searchPageSize.value,
       )
     } catch (e) {
@@ -804,16 +802,16 @@ async function fetchHashSearchPage(pattern, exact, cursor = 0, request) {
 }
 
 function mergeHashSearchEntries(entries, replace = false) {
-  const merged = new Map(replace ? [] : searchAllResults.value)
+  const merged = new Map(replace ? [] : searchResults.value)
   for (const [field, value] of entries) {
     merged.set(field, value)
   }
-  searchAllResults.value = [...merged.entries()]
-  searchResults.value = searchAllResults.value
+  searchResults.value = [...merged.entries()]
 }
 
 // 搜索
 async function executeSearch() {
+  if (fieldSaving.value || expandSaving.value || valueLoading.value) return
   const pattern = searchQuery.value.trim()
   if (!pattern) { clearSearch(); return }
   if (fuzzySearch.value && !pattern.includes('*')) {
@@ -824,7 +822,6 @@ async function executeSearch() {
   const request = requestGuard.begin('search')
   isSearching.value = true
   searchResults.value = []
-  searchAllResults.value = []
   searchVisibleCount.value = 0
   searchAppliedQuery.value = ''
   searchAppliedFuzzy.value = false
@@ -835,11 +832,11 @@ async function executeSearch() {
     const page = await fetchHashSearchPage(pattern, exact, 0, request)
     if (!page || !requestGuard.isCurrent(request)) return
     mergeHashSearchEntries(page.entries, true)
-    searchVisibleCount.value = Math.min(searchPageSize.value, searchAllResults.value.length)
+    searchVisibleCount.value = Math.min(searchPageSize.value, searchResults.value.length)
     searchNextCursor.value = page.nextCursor
     searchBackendHasMore.value = page.hasMore
     searchAppliedQuery.value = pattern
-    searchAppliedFuzzy.value = fuzzySearch.value
+    searchAppliedFuzzy.value = !exact
   } catch(e) {
     if (!(await handleConnectionFailure(e, request)) && requestGuard.isCurrent(request)) {
       ok.value = false
@@ -854,9 +851,10 @@ async function executeSearch() {
 
 function clearSearch() {
   requestGuard.invalidate('search')
+  isSearching.value = false
+  if (searchResults.value !== null) valueLoading.value = false
   searchQuery.value = ''
   searchResults.value = null
-  searchAllResults.value = []
   searchVisibleCount.value = 0
   searchAppliedQuery.value = ''
   searchAppliedFuzzy.value = false
@@ -1095,13 +1093,13 @@ async function resolveCalculationEntries(request) {
       searchAppliedFuzzy.value === fuzzySearch.value
 
     if (matchesAppliedSearch && !searchBackendHasMore.value) {
-      return searchAllResults.value
+      return searchResults.value
     }
 
     const exact = !fuzzySearch.value
     let cursor = matchesAppliedSearch ? searchNextCursor.value : 0
     let hasMore = matchesAppliedSearch ? searchBackendHasMore.value : true
-    const merged = new Map(matchesAppliedSearch ? searchAllResults.value : [])
+    const merged = new Map(matchesAppliedSearch ? searchResults.value : [])
 
     while (hasMore) {
       const page = await fetchHashSearchPage(pattern, exact, cursor, request)
@@ -1232,6 +1230,30 @@ function openEdit(field, val, event) {
   expandShow.value = true
 }
 
+// A read started before this write must not put the old field back, or
+// publish a stale sum after the row has already changed on screen.
+function applyFieldChange(field, value) {
+  requestGuard.invalidate('calculation')
+  calculating.value = false
+  calcLogs.value = []
+  if (valueLoading.value) {
+    requestGuard.invalidate('load')
+    requestGuard.invalidate('search')
+    valueLoading.value = false
+  }
+  if (value === undefined) {
+    delete rawHashVal.value[field]
+    totalFieldCount.value = Math.max(0, totalFieldCount.value - 1)
+  } else {
+    rawHashVal.value = { ...rawHashVal.value, [field]: value }
+  }
+  if (searchResults.value === null) return
+  const index = searchResults.value.findIndex(([f]) => f === field)
+  if (index < 0) return
+  if (value === undefined) searchResults.value.splice(index, 1)
+  else searchResults.value[index] = [field, value]
+}
+
 async function saveFromModal(newVal) {
   const field = editModalField.value
   if (expandSaving.value || outcomeUnknown.value || connectionsStore.isReadOnly(workspaceStore.activeConnID)) return
@@ -1249,10 +1271,7 @@ async function saveFromModal(newVal) {
     msg.value = result.success ? '' : editResultMessage(result)
     expandSaveMessage.value = msg.value
     if (result.success) {
-      rawHashVal.value = { ...rawHashVal.value, [field]: newVal }
-      if (searchResults.value !== null) {
-        searchResults.value = searchResults.value.map(([f, v]) => f === field ? [field, newVal] : [f, v])
-      }
+      applyFieldChange(field, newVal)
       expandContent.value = newVal
       expandShow.value = false
     }
@@ -1282,7 +1301,10 @@ async function saveEdit(field) {
   const request = requestGuard.begin(`write:field:${field}`)
   fieldSaving.value = true
   try {
-    const original = rawHashVal.value[field]
+    const original = searchResults.value === null
+      ? rawHashVal.value[field]
+      : searchResults.value.find(([f]) => f === field)?.[1]
+    if (original === undefined) return
     const result = await hSetChecked(request.context.connID, request.context.db, request.context.key, field, nextValue, original, true)
     if (!requestGuard.isCurrent(request) || generation !== editGeneration || editingField.value !== field) return
     recordConflict(result, request, field, original, nextValue, 'inline')
@@ -1291,10 +1313,7 @@ async function saveEdit(field) {
     msg.value = result.success ? t('keyEditor.updated') : editResultMessage(result)
     if (result.success) {
       editingField.value = null
-      rawHashVal.value = { ...rawHashVal.value, [field]: nextValue }
-      if (searchResults.value !== null) {
-        searchResults.value = searchResults.value.map(([f, v]) => f === field ? [field, nextValue] : [f, v])
-      }
+      applyFieldChange(field, nextValue)
     }
   } catch(e) {
     if (requestGuard.isCurrent(request) && generation === editGeneration) {
@@ -1309,28 +1328,23 @@ async function saveEdit(field) {
 }
 
 async function deleteField(field) {
+  if (fieldSaving.value || expandSaving.value || outcomeUnknown.value || connectionsStore.isReadOnly(workspaceStore.activeConnID)) return
   const request = requestGuard.begin(`write:delete:${field}`)
+  fieldSaving.value = true
   try {
     const result = await hDel(request.context.connID, request.context.key, field)
     if (!requestGuard.isCurrent(request)) return
     if (!result.success && await handleConnectionFailure(result.message, request)) return
     ok.value = result.success
     msg.value = result.success ? t('keyEditor.deleted') : (result.message || t('keyEditor.saveFailed'))
-    if (result.success) {
-      const next = { ...rawHashVal.value }
-      delete next[field]
-      rawHashVal.value = next
-      totalFieldCount.value = Math.max(0, totalFieldCount.value - 1)
-      if (searchResults.value !== null) {
-        searchResults.value = searchResults.value.filter(([f]) => f !== field)
-      }
-    }
+    if (result.success) applyFieldChange(field)
   } catch(e) {
     if (!(await handleConnectionFailure(e, request)) && requestGuard.isCurrent(request)) {
       ok.value = false
       msg.value = e.message
     }
   } finally {
+    fieldSaving.value = false
     requestGuard.finish(request)
   }
 }
@@ -1351,7 +1365,7 @@ async function addField() {
     ok.value = result.success
     msg.value = result.success ? t('keyEditor.added') : editResultMessage(result)
     if (result.success) {
-      rawHashVal.value = { ...rawHashVal.value, [field]: value }
+      applyFieldChange(field, value)
       if (!existed) {
         totalFieldCount.value++
       }

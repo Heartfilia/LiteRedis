@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { getSettings, saveSettings } from '../api/wails.js'
 import { setLanguage } from '../i18n/index.js'
 import { useWorkspaceStore } from './workspace.js'
+import { configResult } from '../utils/configSync.js'
 
 const DEFAULT_LOAD_COUNT = 20
 
@@ -41,6 +42,7 @@ function watchSystemTheme(store) {
 export const useSettingsStore = defineStore('settings', {
   state: () => ({
     loaded: false,
+    revision: 0,
     debugMode: false,
     // 实际生效的主题（light | dark），组件都用它拼 theme-xxx 类名
     themeMode: 'light',
@@ -123,6 +125,8 @@ export const useSettingsStore = defineStore('settings', {
         } catch (e) {}
         watchSystemTheme(this)
         const s = await getSettings()
+        if ((s.revision ?? 0) < this.revision) return
+        this.revision = s.revision ?? 0
         this.keyScanCount = normalizeLoadCount(s.key_scan_count)
         this.hashLoadCount = normalizeLoadCount(s.hash_load_count)
         this.listLoadCount = normalizeLoadCount(s.list_load_count)
@@ -159,6 +163,7 @@ export const useSettingsStore = defineStore('settings', {
 
     async save(values) {
       const payload = {
+        revision: values.revision,
         key_scan_count: values.keyScanCount,
         hash_load_count: values.hashLoadCount,
         list_load_count: values.listLoadCount,
@@ -183,9 +188,9 @@ export const useSettingsStore = defineStore('settings', {
         proxy_enabled: values.proxyEnabled,
         proxy_url: values.proxyUrl,
       }
-      const result = await saveSettings(payload)
-      if (result.success) {
-        Object.assign(this, values)
+      const result = configResult(await saveSettings(payload))
+      if ((result.success || result.code === 'settings_saved_api_failed') && this.revision <= values.revision) {
+        Object.assign(this, values, { revision: values.revision + 1 })
         useWorkspaceStore().trimAllSearchHistory(this.searchHistoryLimit)
       }
       return result

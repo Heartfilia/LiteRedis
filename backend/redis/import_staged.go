@@ -20,9 +20,11 @@ const ImportMaxKeyBytes = 5 << 20
 const ImportMaxKeyItems = 10000
 
 // All fallible construction happens on KEYS[2]. The only mutation of the target
-// is the final RENAME (or DEL for an immediately-expired entry). Lua is not a
-// rollback transaction: pcall + cleanup are intentional, not implicit rollback.
+// is the final RENAME. Lua is not a rollback transaction: pcall + cleanup are
+// intentional, not implicit rollback.
 const stagedExportScript = `
+local ttl = tonumber(ARGV[2])
+if ttl == 0 then return 0 end
 if ARGV[1] == '0' and redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 if redis.call('EXISTS', KEYS[2]) == 1 then return redis.error_reply('ERR staging key collision') end
 local function abort(message)
@@ -47,14 +49,11 @@ while index <= #ARGV do
   if type(expiring) == 'table' and expiring.err then return abort(expiring.err) end
   index = index + count + 2
 end
-local ttl = tonumber(ARGV[2])
 local expiry
 if ttl < 0 then expiry = redis.pcall('PERSIST', KEYS[2])
 else expiry = redis.pcall('EXPIRE', KEYS[2], ttl) end
 if type(expiry) == 'table' and expiry.err then return abort(expiry.err) end
-local committed
-if ttl == 0 then committed = redis.pcall('DEL', KEYS[1])
-else committed = redis.pcall('RENAME', KEYS[2], KEYS[1]) end
+local committed = redis.pcall('RENAME', KEYS[2], KEYS[1])
 if type(committed) == 'table' and committed.err then return abort(committed.err) end
 return 1`
 

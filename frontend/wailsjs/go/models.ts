@@ -1,6 +1,7 @@
 export namespace config {
 
 	export class AppSettings {
+	    revision: number;
 	    key_scan_count: number;
 	    hash_load_count: number;
 	    list_load_count: number;
@@ -35,6 +36,7 @@ export namespace config {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.revision = source["revision"];
 	        this.key_scan_count = source["key_scan_count"];
 	        this.hash_load_count = source["hash_load_count"];
 	        this.list_load_count = source["list_load_count"];
@@ -192,6 +194,8 @@ export namespace config {
 	    id: string;
 	    group?: string;
 	    sort_order: number;
+	    // Go type: time
+	    updated_at: any;
 
 	    static createFrom(source: any = {}) {
 	        return new ConnectionOrderItem(source);
@@ -202,7 +206,26 @@ export namespace config {
 	        this.id = source["id"];
 	        this.group = source["group"];
 	        this.sort_order = source["sort_order"];
+	        this.updated_at = this.convertValues(source["updated_at"], null);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class CreateKeyRequest {
 	    key: string;
@@ -1068,6 +1091,24 @@ export namespace main {
 
 export namespace redis {
 
+	export class CompareSnapshot {
+	    type: string;
+	    ttl: number;
+	    state: string;
+	    rows: string[][];
+
+	    static createFrom(source: any = {}) {
+	        return new CompareSnapshot(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.ttl = source["ttl"];
+	        this.state = source["state"];
+	        this.rows = source["rows"];
+	    }
+	}
 	export class ConflictSnapshot {
 	    exists: boolean;
 	    type: string;
@@ -1141,6 +1182,26 @@ export namespace redis {
 		}
 	}
 
+	export class KeyInspection {
+	    name: string;
+	    type: string;
+	    ttl: number;
+	    bytes: number;
+	    count: number;
+
+	    static createFrom(source: any = {}) {
+	        return new KeyInspection(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.type = source["type"];
+	        this.ttl = source["ttl"];
+	        this.bytes = source["bytes"];
+	        this.count = source["count"];
+	    }
+	}
 	export class StringRangePreview {
 	    offset: number;
 	    next_offset: number;

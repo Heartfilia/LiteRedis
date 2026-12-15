@@ -465,20 +465,7 @@ func (acc *memoryAccumulator) addBatchLength(ctx context.Context, client *redis.
 	lenPipe := client.Pipeline()
 	lenCmds := make([]*redis.IntCmd, len(metas))
 	for i, meta := range metas {
-		switch meta.keyType {
-		case "string":
-			lenCmds[i] = lenPipe.StrLen(ctx, meta.key)
-		case "hash":
-			lenCmds[i] = lenPipe.HLen(ctx, meta.key)
-		case "list":
-			lenCmds[i] = lenPipe.LLen(ctx, meta.key)
-		case "set":
-			lenCmds[i] = lenPipe.SCard(ctx, meta.key)
-		case "zset":
-			lenCmds[i] = lenPipe.ZCard(ctx, meta.key)
-		case "stream":
-			lenCmds[i] = lenPipe.XLen(ctx, meta.key)
-		}
+		lenCmds[i] = queueKeyLength(ctx, lenPipe, meta.key, meta.keyType)
 	}
 	_, _ = lenPipe.Exec(ctx)
 

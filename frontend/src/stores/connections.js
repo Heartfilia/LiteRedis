@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia'
-import { listConnections, saveConnection, reorderConnections, deleteConnection, testConnection, connect, disconnect as disconnectAPI, pingConnection } from '../api/wails.js'
+import { listConnections, syncConnections, saveConnection, reorderConnections, deleteConnection, testConnection, connect, disconnect as disconnectAPI, pingConnection } from '../api/wails.js'
+import { configResult, disconnectMessage } from '../utils/configSync.js'
+import { useWorkspaceStore } from './workspace.js'
 import { isConnectionErrorMessage, formatConnectionLostMessage } from '../utils/connection.js'
 import { useI18n } from '../i18n/index.js'
 import { confirmDiscardEdits } from '../utils/editSafety.js'
@@ -9,6 +11,7 @@ const { t } = useI18n()
 export const useConnectionsStore = defineStore('connections', {
   state: () => ({
     connections: [],
+    refreshQueue: null,
     connectedIds: new Set(),
     connectingIds: new Set(),
     duplicatingIds: new Set(),
@@ -39,11 +42,43 @@ export const useConnectionsStore = defineStore('connections', {
   },
 
   actions: {
-    async loadConnections() {
-      this.loading = true
+    async loadConnections(silent = false) {
+      // Serialize refreshes: a focus event and a save can overlap. Never lose
+      // the result of a reconciliation that already disconnected a client.
+      const refresh = (this.refreshQueue || Promise.resolve()).then(() => this._refreshConnections(silent))
+      this.refreshQueue = refresh
+      await refresh
+      if (this.refreshQueue === refresh) this.refreshQueue = null
+    },
+
+    async _refreshConnections(silent) {
+      if (!silent) this.loading = true
       this.error = null
       try {
-        this.connections = await listConnections() || []
+        const latest = await listConnections() || []
+        const byID = new Map(latest.map(conn => [conn.id, conn]))
+        const changed = this.connections.filter(conn => {
+          if (!this.connectedIds.has(conn.id) && !this.connectingIds.has(conn.id)) return false
+          const next = byID.get(conn.id)
+          return !next || conn.updated_at !== next.updated_at || JSON.stringify(conn.ssh) !== JSON.stringify(next.ssh)
+        })
+        if (changed.length) {
+          const previousDB = Object.fromEntries(changed.map(conn => [conn.id, conn.db ?? 0]))
+          const disconnected = await syncConnections(previousDB) || []
+          const workspace = useWorkspaceStore()
+          for (const conn of changed) {
+            const next = byID.get(conn.id)
+            if (next && workspace.activeConnID === conn.id) workspace.activeConnName = next.name
+            if (!disconnected.includes(conn.id)) continue
+            this.connectedIds.delete(conn.id)
+            this.connectingIds.delete(conn.id)
+            delete this.heartbeatFailures[conn.id]
+            const message = disconnectMessage(conn.name, !next)
+            workspace.applyConnectionLostState(conn.id, message, true)
+            this.showGlobalToast(message, false)
+          }
+        }
+        this.connections = latest
       } catch (e) {
         this.error = e.message || String(e)
         this.showGlobalToast(this.error, false)
@@ -54,7 +89,7 @@ export const useConnectionsStore = defineStore('connections', {
 
     async save(cfg) {
       if (cfg.id && !await confirmDiscardEdits()) return { success: false, cancelled: true }
-      const result = await saveConnection(cfg)
+      const result = configResult(await saveConnection(cfg))
       if (result.success) {
         if (result.disconnected && cfg.id) {
           this.connectedIds.delete(cfg.id)
@@ -62,6 +97,7 @@ export const useConnectionsStore = defineStore('connections', {
           const nextFailures = { ...this.heartbeatFailures }
           delete nextFailures[cfg.id]
           this.heartbeatFailures = nextFailures
+          useWorkspaceStore().applyConnectionLostState(cfg.id, result.message, true)
           this.showGlobalToast(result.message || 'Connection settings changed; reconnect required', true)
         }
         await this.loadConnections()
@@ -108,9 +144,11 @@ export const useConnectionsStore = defineStore('connections', {
     },
 
     async reorder(items) {
-      const result = await reorderConnections(items)
+      const result = configResult(await reorderConnections(items))
       if (result.success) {
         await this.loadConnections()
+      } else {
+        this.showGlobalToast(result.message, false)
       }
       return result
     },
@@ -134,8 +172,8 @@ export const useConnectionsStore = defineStore('connections', {
         return { success: false, message }
       }
 
-      const [moved] = current.splice(sourceIndex, 1)
-      moved.group = targetGroup
+      current.splice(sourceIndex, 1)
+      const moved = { ...moving, group: targetGroup }
 
       let insertIndex = current.length
       if (targetId) {
@@ -156,6 +194,7 @@ export const useConnectionsStore = defineStore('connections', {
 
       const payload = current.map((conn, index) => ({
         id: conn.id,
+        updated_at: conn.updated_at,
         group: conn.group || '',
         sort_order: index,
       }))
@@ -232,6 +271,10 @@ export const useConnectionsStore = defineStore('connections', {
     },
 
     async connect(id) {
+      const workspace = useWorkspaceStore()
+      if (workspace.activeConfigInvalidated && workspace.activeConnID === id && !await confirmDiscardEdits()) {
+        return { success: false, cancelled: true }
+      }
       if (this.connectingIds.has(id)) {
         return { success: false, message: 'connecting' }
       }
@@ -250,6 +293,7 @@ export const useConnectionsStore = defineStore('connections', {
             }, 15000)
           ),
         ])
+        if (!this.connectingIds.has(id)) return { success: false, cancelled: true }
         if (result.success) {
           this.connectedIds.add(id)
           this.heartbeatFailures = { ...this.heartbeatFailures, [id]: 0 }

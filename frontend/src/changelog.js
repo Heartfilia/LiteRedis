@@ -36,16 +36,26 @@ const RELEASE_085_NOTES = {
 * 更新重启前会检查未保存的草稿，保存期间不会强制退出。暂缓退出后可点「重启以更新」，无需重新下载
 * 设置页与主界面统一为低饱和系统材质：细边框、轻阴影与清晰的表单层次，简化分区装饰并提升提示文字对比度，适配浅色和深色主题；原有设置布局与操作保持不变
 * JSON 导入导出升级为带版本的无损格式：键名、Hash / Stream 字段、集合成员和值使用明确的 UTF-8 / Base64 编码，保留任意字节，继续兼容旧版 JSON 数组导入；新版文件需使用支持此格式的 LiteRedis 导入
-* 导入前校验整个文件，拒绝错误编码、重复键或字段、无效 Unicode 和超限数据，格式错误不会开始写入；命令导出补齐二进制字节转义。原有容量限制、跳过已有 key 及非一致性快照边界不变
-`,
+* 导入前校验整个文件，拒绝错误编码、重复键或字段、无效 Unicode 和超限数据，格式错误不会开始写入；命令导出补齐二进制字节转义。
+* 同一用户的安装版和便携版共享连接、SSH 账号和设置。窗口获焦时刷新；旧表单保存遇到冲突时提示重新打开。名称或只读标记变化保留当前 DB，连接地址、传输参数或默认 DB 变化需重新连接。其他窗口的本地 API 设置不会自动重启本实例的服务。
+* 单个和批量 TTL 可选永久、常用时长或本地指定时间。拒绝零、无效或已过期的输入；批量结果不完整时提示复核。
+* 高级筛选只处理已加载的 Key，可按类型、TTL、内存和元素数筛选或排序。按需补充元数据，不自动扫描全库；未知指标不参与范围匹配。
+* 支持跨已连接实例和 DB 只读对比六种类型，查看 JSON 结构或原文差异。每侧最多 1 MiB、5,000 项，独立读取，不是同一时刻的快照。
+* 改名不会覆盖已有 Key。List 删除核对原索引和值，中间项需要 Lua 和 LPOS 支持；Hash 搜索结果、主列表和计算结果随编辑及删除同步更新。
+* 秒级序列化迁移跳过剩余不足 1 秒的 Key。JSON 导出遇到超出回导预算的记录时可仅保留兼容项、全部导出或取消。单 Key 导出上限 32 MiB / 10 万项，回导上限 5 MiB / 1 万项，文件上限 64 MiB。`,
   en: `## What’s new in v0.8.5 (since v0.8.4)
 * Intel Macs now have a dedicated installer. In-app updates select the Intel or Apple Silicon package matching the running app
 * Windows x64 offers both an installer and a portable app. In-app updates upgrade the installed copy in its original folder with a Windows permission prompt, or replace only the portable executable
 * LiteRedis checks for unsaved drafts before restarting and won't quit while saving. If you postpone quitting, choose Restart to update without downloading again
 * Settings and the main workspace share a calmer system material with subtle borders, lighter shadows and clear form surfaces. Section decoration is simplified and hint contrast improved in light and dark themes, with existing settings layout and behavior preserved
 * JSON import/export uses a versioned lossless format with explicit UTF-8 / Base64 encoding for keys, Hash / Stream fields, collection members and values. Legacy JSON arrays remain importable; new files require a LiteRedis version supporting this format
-* The entire import file is validated before writing, rejecting malformed encodings, duplicate keys or fields, invalid Unicode and oversized data. Command exports escape binary bytes. Existing capacity limits, skip-existing behavior and non-snapshot limitations remain unchanged
-`,
+* The entire import file is validated before writing, rejecting malformed encodings, duplicate keys or fields, invalid Unicode and oversized data. Command exports escape binary bytes.
+* Installed and portable copies under the same user share connections, SSH profiles and settings. Each window refreshes on focus and rejects stale saves. Name and read-only changes keep the selected DB; endpoint, transport or default DB changes require reconnecting. Changes elsewhere do not automatically restart this instance’s local API.
+* Set single or batch TTLs using persistence, duration presets or a local date and time. Zero, invalid and expired inputs are rejected. Incomplete batch results prompt verification.
+* Filter and sort loaded keys by type, TTL, memory or item count. Load metadata on demand without a full database scan. Unknown measurements are excluded from range matches.
+* Compare six key types across connected instances and DBs in read-only mode, including JSON structure and raw text differences. Each side is read separately with a 1 MiB / 5,000-item limit, not as a synchronized snapshot.
+* Renaming no longer overwrites existing keys. List deletion checks the original index and value; middle rows require Lua and LPOS. Hash search results, main rows and calculations stay in sync after edits and deletions.
+* Second-resolution transfers skip keys with less than one second remaining. When JSON export exceeds import budgets, keep compatible keys only, keep all or cancel. Per-key limits are 32 MiB / 100,000 items for export and 5 MiB / 10,000 items for import, with a 64 MiB file limit.`,
 }
 
 // 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。

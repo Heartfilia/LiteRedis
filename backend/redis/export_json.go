@@ -17,6 +17,59 @@ import (
 
 const exportJSONHeader = "{\"format\":\"literedis\",\"version\":2,\"keys\":[\n"
 const exportJSONFooter = "\n]}\n"
+const exportJSONMaxNodes = 2_000_000
+
+// Match validateExportJSONValue: one node per value/container, not per
+// property name. Count the v2 wire shape without marshalling/reading it twice.
+func exportJSONKeyNodes(e config.ExportedKey) int {
+	// Key object, encoded key (object and two strings), type, TTL.
+	n := 6
+	if e.Type == "string" {
+		return n + 3
+	}
+	n++ // payload array
+	n += 7*len(e.Hash) + 3*(len(e.List)+len(e.Set)) + 5*len(e.ZSet)
+	for _, msg := range e.Stream {
+		n += 3 + 7*len(msg.Fields)
+	}
+	return n
+}
+
+// The output is still a private temporary file while this check runs. Only
+// retained entries consume the file-wide import budget.
+type exportRestoreCheck struct {
+	choose    func(string) (bool, error)
+	seen      map[string]bool
+	remaining int
+}
+
+func newExportRestoreCheck(choose func(string) (bool, error)) exportRestoreCheck {
+	if choose == nil {
+		return exportRestoreCheck{}
+	}
+	return exportRestoreCheck{choose, make(map[string]bool), exportJSONMaxNodes - 4} // envelope, format, version, keys
+}
+
+func (c *exportRestoreCheck) skip(entry config.ExportedKey) (bool, error) {
+	if c.seen == nil {
+		return false, nil
+	}
+	nodes := exportJSONKeyNodes(entry)
+	if !c.seen[entry.Key] && nodes <= c.remaining && validateExportedKey(entry) == nil && uniqueExportMembers(entry) {
+		c.seen[entry.Key] = true
+		c.remaining -= nodes
+		return false, nil
+	}
+	if c.choose == nil {
+		return true, nil
+	}
+	filter, err := c.choose(entry.Key)
+	c.choose = nil
+	if !filter {
+		c.seen = nil
+	}
+	return filter, err
+}
 
 // Wire-only types: never send arbitrary Redis bytes through JSON strings/map keys.
 // Keeping this separate from ExportedKey also preserves the raw-byte copy path.
@@ -408,22 +461,28 @@ func ParseExportJSON(data []byte) ([]config.ExportedKey, error) {
 		if err := validateExportedKey(entry); err != nil {
 			return nil, fmt.Errorf("第 %d 个 key: %w", i+1, err)
 		}
-		members := entry.Set
-		if entry.Type == "zset" {
-			members = make([]string, 0, len(entry.ZSet))
-			for _, z := range entry.ZSet {
-				members = append(members, z.Member)
-			}
-		}
-		unique := make(map[string]bool, len(members))
-		for _, member := range members {
-			if unique[member] {
-				return nil, fmt.Errorf("第 %d 个 key 包含重复成员", i+1)
-			}
-			unique[member] = true
+		if !uniqueExportMembers(entry) {
+			return nil, fmt.Errorf("第 %d 个 key 包含重复成员", i+1)
 		}
 	}
 	return entries, nil
+}
+
+func uniqueExportMembers(entry config.ExportedKey) bool {
+	unique := make(map[string]bool, len(entry.Set)+len(entry.ZSet))
+	for _, member := range entry.Set {
+		if unique[member] {
+			return false
+		}
+		unique[member] = true
+	}
+	for _, z := range entry.ZSet {
+		if unique[z.Member] {
+			return false
+		}
+		unique[z.Member] = true
+	}
+	return true
 }
 
 func validateExportJSONText(data []byte) error {
@@ -468,7 +527,7 @@ func validateExportJSONText(data []byte) error {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	remainingNodes := 2_000_000 // conservative parser container budget, independent of encoded bytes
+	remainingNodes := exportJSONMaxNodes // conservative parser container budget, independent of encoded bytes
 	if err := validateExportJSONValue(d, 0, &remainingNodes); err != nil {
 		return err
 	}
@@ -545,13 +604,21 @@ func FormatExportJSON(entries []config.ExportedKey) ([]byte, error) {
 	var out bytes.Buffer
 	out.WriteString(exportJSONHeader)
 	encoder := json.NewEncoder(&out)
-	for i, entry := range entries {
-		if i > 0 {
+	written := 0
+	for _, entry := range entries {
+		if entry.TTL == 0 || entry.TTL == -2 {
+			continue
+		}
+		if written > 0 {
 			out.WriteString(",\n")
 		}
 		if err := encoder.Encode(encodeExportJSONKey(entry)); err != nil {
 			return nil, err
 		}
+		written++
+	}
+	if written == 0 {
+		return nil, errors.New("没有可导出的 Key")
 	}
 	out.WriteString(exportJSONFooter)
 	return out.Bytes(), nil

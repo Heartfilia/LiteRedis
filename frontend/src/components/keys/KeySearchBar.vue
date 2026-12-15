@@ -33,6 +33,7 @@
       <div v-else class="cluster-hint">
         {{ t('keyTree.clusterSearchHint') }}
       </div>
+      <KeyFilterPanel />
     </div>
 
     <!-- 搜索条件收藏暂不开放，保留组件与本机数据供后续评估。 -->
@@ -104,6 +105,7 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useI18n } from '../../i18n/index.js'
 import CreateKeyButton from './CreateKeyButton.vue'
+import KeyFilterPanel from './KeyFilterPanel.vue'
 
 const { t } = useI18n()
 const workspaceStore = useWorkspaceStore()
@@ -430,7 +432,7 @@ async function doSearch() {
   font-size: 11px;
   letter-spacing: 0.5px;
 }
-.search-options { margin-top: 6px; }
+.search-options { margin-top: 6px; display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
 .keep-label {
   font-size: 11px;
   color: #6b7280;

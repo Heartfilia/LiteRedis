@@ -76,7 +76,9 @@ function validate(needName = false) {
   }
   return true
 }
-function payload() { return { id: form.id, name: form.name.trim(), ssh: { ...form.ssh } } }
+function payload() {
+  return { id: form.id, updated_at: props.profile?.updated_at, name: form.name.trim(), ssh: { ...form.ssh } }
+}
 async function test() {
   if (busy.value || !validate()) return
   testing.value = true

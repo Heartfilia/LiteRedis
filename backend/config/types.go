@@ -33,9 +33,10 @@ type ConnectionConfig struct {
 }
 
 type ConnectionOrderItem struct {
-	ID        string `json:"id"`
-	Group     string `json:"group,omitempty"`
-	SortOrder int    `json:"sort_order"`
+	ID        string    `json:"id"`
+	Group     string    `json:"group,omitempty"`
+	SortOrder int       `json:"sort_order"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // SSHConfig SSH 配置
@@ -67,6 +68,7 @@ type SSHProfileResult struct {
 
 // AppSettings 全局应用设置
 type AppSettings struct {
+	Revision           int64  `json:"revision"`             // 仅由显式保存设置递增，不受命令历史等影响
 	KeyScanCount       int64  `json:"key_scan_count"`       // 每次扫描 key 的数量，默认 200
 	HashLoadCount      int64  `json:"hash_load_count"`      // Hash 每次加载 field 数，默认 20
 	ListLoadCount      int64  `json:"list_load_count"`      // List 每次加载条数，默认 20

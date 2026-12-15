@@ -96,6 +96,7 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useI18n } from '../../i18n/index.js'
+import { resolveTTL } from '../../utils/ttl.js'
 
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
@@ -157,7 +158,7 @@ function buildPayload() {
   return {
     key: form.key.trim(),
     type: form.type,
-    ttl: Number.isFinite(form.ttl) ? form.ttl : -1,
+    ttl: form.ttl,
     string_value: form.stringValue,
     field: form.field,
     value: form.value,
@@ -169,6 +170,11 @@ function buildPayload() {
 
 async function submit() {
   if (saving.value) return
+  if (resolveTTL(form.ttl) === null) {
+    ok.value = false
+    msg.value = t('keyTree.batchTTLInvalid')
+    return
+  }
   saving.value = true
   msg.value = ''
   try {

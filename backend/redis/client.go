@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ type activeConn struct {
 	clusterDialer *ssh.ClusterForwardDialer
 	forwardedAddr string
 	cfg           config.ConnectionConfig
+	defaultDB     int // saved default; SELECT only changes the session DB
 	currentDB     int
 }
 
@@ -185,6 +187,7 @@ func (m *ClientManager) Connect(cfg config.ConnectionConfig) error {
 		clusterDialer: clusterDialer,
 		forwardedAddr: redisAddr,
 		cfg:           cfg,
+		defaultDB:     cfg.DB,
 		currentDB:     cfg.DB,
 	}
 	m.mu.Lock()
@@ -321,14 +324,25 @@ func (m *ClientManager) ApplyConnectionConfig(cfg config.ConnectionConfig) bool 
 		m.mu.Unlock()
 		return false
 	}
-	if sameConnectionTransport(conn.cfg, cfg) {
-		conn.cfg = cfg
+	if conn.applyMetadata(cfg) {
 		m.mu.Unlock()
 		return false
 	}
 	delete(m.clients, cfg.ID)
 	m.mu.Unlock()
 	closeActiveConnection(conn)
+	return true
+}
+
+func (conn *activeConn) applyMetadata(cfg config.ConnectionConfig) bool {
+	if cfg.DB != conn.defaultDB {
+		return false
+	}
+	cfg.DB = conn.currentDB
+	if !sameConnectionTransport(conn.cfg, cfg) {
+		return false
+	}
+	conn.cfg = cfg
 	return true
 }
 
@@ -342,7 +356,7 @@ func sameConnectionTransport(left, right config.ConnectionConfig) bool {
 		left.TLSCAFile == right.TLSCAFile &&
 		left.DB == right.DB &&
 		left.IsCluster == right.IsCluster &&
-		reflect.DeepEqual(left.ClusterAddrs, right.ClusterAddrs) &&
+		slices.Equal(left.ClusterAddrs, right.ClusterAddrs) &&
 		left.ProxyEnabled == right.ProxyEnabled &&
 		left.ProxyURL == right.ProxyURL &&
 		left.SSHEnabled == right.SSHEnabled &&

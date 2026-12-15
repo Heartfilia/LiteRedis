@@ -37,6 +37,8 @@
             ref="ttlTriggerRef"
             class="ttl-chip"
             :class="ttlChipClass"
+            :title="liveTTL === -1 ? t('keyEditor.permanent') : liveTTL >= 0 && liveTTL !== null ? `${liveTTL} s` : 'TTL'"
+            :aria-expanded="editingTTL"
             type="button"
             :disabled="activeReadOnly"
             @click="toggleTTLEdit"
@@ -49,7 +51,7 @@
           <button
             class="btn-tiny icon-btn top-action-btn"
             :title="activeReadOnly ? t('keyEditor.readOnlyHint') : t('keyEditor.rename')"
-            :disabled="activeReadOnly"
+            :disabled="activeReadOnly || renamePending"
             @click="startRename"
           >
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -68,6 +70,11 @@
                 stroke-width="1.8"
                 stroke-linecap="round"
               />
+            </svg>
+          </button>
+          <button class="btn-tiny icon-btn top-action-btn compare-key" :aria-label="t('keyEditor.compare')" :title="t('keyEditor.compare')" @click="showCompare = true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <path d="M9 4H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M15 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M12 2v20M6 9h3M15 15h3"/>
             </svg>
           </button>
           <button class="btn-tiny icon-btn top-action-btn" :title="t('keyEditor.refresh')" @click="refreshKey">
@@ -126,26 +133,16 @@
           :class="`theme-${settingsStore.themeMode || 'light'}`"
           :style="ttlPopoverStyle"
         >
-          <div class="ttl-popover-title">TTL</div>
-          <div class="ttl-popover-row">
-            <input
-              v-model.number="ttlInput"
-              type="number"
-              class="ttl-input"
-              @keydown.enter.prevent="saveTTL"
-              @keydown.esc.prevent="closeTTLEdit"
-            />
-            <button class="btn-xs ttl-popover-btn" @click="saveTTL">✓</button>
-            <button class="btn-xs ttl-popover-btn" @click="closeTTLEdit">✕</button>
-          </div>
+          <TTLEditor :initial-seconds="initialTTL" :save="workspaceStore.updateTTL" @close="closeTTLEdit" />
         </div>
       </Teleport>
 
       <!-- 重命名输入 -->
+      <KeyCompare v-if="showCompare" :conn-id="workspaceStore.activeConnID" :db="workspaceStore.currentDB" :key-name="selectedKey" @close="showCompare = false" />
       <div v-if="renamingKey" class="rename-bar">
-        <input v-model="newKeyName" :placeholder="t('keyEditor.renameInput')" @keydown.enter="doRename" @keydown.esc="cancelRename" />
+        <input v-model="newKeyName" :disabled="renamePending || activeReadOnly" :placeholder="t('keyEditor.renameInput')" @keydown.enter="doRename" @keydown.esc="cancelRename" />
         <button class="btn-xs" :disabled="!canConfirmRename" @click="doRename">{{ t('keyEditor.renameConfirm') }}</button>
-        <button class="btn-xs" @click="cancelRename">{{ t('keyEditor.renameCancel') }}</button>
+        <button class="btn-xs" :disabled="renamePending" @click="cancelRename">{{ t('keyEditor.renameCancel') }}</button>
         <span v-if="renameMsg" class="rename-msg">{{ renameMsg }}</span>
       </div>
 
@@ -193,6 +190,8 @@ import ListEditor from './ListEditor.vue'
 import SetEditor from './SetEditor.vue'
 import ZSetEditor from './ZSetEditor.vue'
 import StreamEditor from './StreamEditor.vue'
+import KeyCompare from './KeyCompare.vue'
+import TTLEditor from '../common/TTLEditor.vue'
 import InlineDeleteConfirm from '../common/InlineDeleteConfirm.vue'
 import { isConnectionErrorMessage } from '../../utils/connection.js'
 
@@ -202,6 +201,11 @@ const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
 const selectedKey = computed(() => workspaceStore.selectedKey)
+const showCompare = ref(false)
+watch([selectedKey, () => workspaceStore.activeConnID, () => workspaceStore.currentDB], () => {
+  showCompare.value = false
+  cancelRename()
+})
 const keyValue = computed(() => workspaceStore.keyValue)
 const keyValueLoading = computed(() => workspaceStore.keyValueLoading)
 const keyValueRefreshing = computed(() => workspaceStore.keyValueRefreshing)
@@ -223,9 +227,9 @@ async function copyKeyName() {
 
 // TTL 编辑
 const editingTTL = ref(false)
-const ttlInput = ref(0)
+const initialTTL = ref(-2)
 function startTTLEdit() {
-  ttlInput.value = currentTTLValue()
+  initialTTL.value = currentTTLValue()
   editingTTL.value = true
   nextTick(updateTTLPopoverPosition)
 }
@@ -239,10 +243,6 @@ function toggleTTLEdit() {
   }
   startTTLEdit()
 }
-async function saveTTL() {
-  await workspaceStore.updateTTL(ttlInput.value)
-  closeTTLEdit()
-}
 
 // 重命名
 const renamingKey = ref(false)
@@ -250,9 +250,11 @@ const newKeyName = ref('')
 const renameMsg = ref('')
 // 保护模式：后端会拒绝写操作，界面同步禁用，避免点了才报错
 const activeReadOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
+const renamePending = computed(() => !!workspaceStore._requestTokens.renameKey)
+watch([selectedKey, () => workspaceStore.activeConnID, () => workspaceStore.currentDB, activeReadOnly], closeTTLEdit)
 const canConfirmRename = computed(() => {
   const next = newKeyName.value.trim()
-  return !!next && next !== (selectedKey.value || '')
+  return !renamePending.value && !activeReadOnly.value && !!next && next !== (selectedKey.value || '')
 })
 function startRename() {
   if (activeReadOnly.value) return
@@ -266,10 +268,13 @@ function cancelRename() {
   renameMsg.value = ''
 }
 async function doRename() {
-  if (!canConfirmRename.value) return
+  if (activeReadOnly.value || !canConfirmRename.value) return
   const result = await workspaceStore.renameCurrentKey(newKeyName.value.trim())
+  if (result?.cancelled || result?.stale) return
   if (result?.success) {
     cancelRename()
+  } else if (result?.code === 'conflict') {
+    renameMsg.value = t('keyEditor.renameConflict')
   } else {
     renameMsg.value = result?.message || t('keyEditor.renameFailed')
   }
@@ -324,9 +329,10 @@ function currentTTLValue() {
 function updateTTLPopoverPosition() {
   const rect = ttlTriggerRef.value?.getBoundingClientRect()
   if (!rect) return
+  const width = ttlPopoverRef.value?.offsetWidth || 306
   ttlPopoverStyle.value = {
     top: `${rect.bottom + 8}px`,
-    left: `${rect.left}px`,
+    left: `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`,
   }
 }
 
@@ -335,6 +341,7 @@ function handleTTLOutsidePointer(event) {
   const target = event.target
   if (ttlTriggerRef.value?.contains(target)) return
   if (ttlPopoverRef.value?.contains(target)) return
+  if (target.closest?.('.confirmation-overlay')) return
   closeTTLEdit()
 }
 
@@ -344,7 +351,7 @@ function handleTTLViewportChange() {
   }
 }
 
-watch(() => keyValue.value?.ttl, (ttl) => {
+watch([() => keyValue.value?.ttl, keyValue, () => workspaceStore.ttlRevision], ([ttl]) => {
   liveTTL.value = ttl ?? null
   if (ttlTimer) { clearInterval(ttlTimer); ttlTimer = null }
   if (typeof ttl === 'number' && ttl > 0) {
@@ -358,10 +365,6 @@ watch(() => keyValue.value?.ttl, (ttl) => {
     }, 1000)
   }
 }, { immediate: true })
-
-watch(selectedKey, () => {
-  cancelRename()
-})
 
 onBeforeUnmount(() => {
   if (ttlTimer) { clearInterval(ttlTimer); ttlTimer = null }
@@ -622,11 +625,6 @@ onBeforeUnmount(() => {
 .ttl-popover {
   position: fixed;
   z-index: 10020;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 164px;
-  padding: 10px;
   border-radius: var(--radius-lg);
   border: 1px solid rgba(203, 213, 225, 0.96);
   background: rgba(255, 255, 255, 0.98);
@@ -637,66 +635,6 @@ onBeforeUnmount(() => {
   border-color: rgba(51, 65, 85, 0.96);
   background: rgba(15, 23, 42, 0.98);
   box-shadow: 0 18px 36px rgba(2, 6, 23, 0.42);
-}
-.ttl-popover-title {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #64748b;
-}
-.ttl-popover.theme-dark .ttl-popover-title {
-  color: #94a3b8;
-}
-.ttl-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ttl-input {
-  width: 76px;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid #60a5fa;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  outline: none;
-  background: rgba(255, 255, 255, 0.95);
-}
-.ttl-popover.theme-dark .ttl-input {
-  background: rgba(15, 23, 42, 0.94);
-  color: #e2e8f0;
-  border-color: rgba(59, 130, 246, 0.82);
-}
-.ttl-popover-btn {
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-}
-.ttl-popover .ttl-popover-btn {
-  border-color: rgba(203, 213, 225, 0.96);
-  background: rgba(255, 255, 255, 0.96);
-  color: #64748b;
-}
-.ttl-popover .ttl-popover-btn:hover {
-  background: #f8fafc;
-  border-color: #94a3b8;
-  color: #1e293b;
-}
-.ttl-popover.theme-dark .ttl-popover-btn {
-  border-color: rgba(71, 85, 105, 0.96);
-  background: rgba(11, 18, 32, 0.98);
-  color: #cbd5e1;
-}
-.ttl-popover.theme-dark .ttl-popover-btn:hover {
-  background: rgba(30, 41, 59, 0.96);
-  border-color: rgba(96, 165, 250, 0.34);
-  color: #e2e8f0;
 }
 .key-actions {
   display: flex;
@@ -891,7 +829,6 @@ onBeforeUnmount(() => {
 .key-actions,
 .type-badge,
 .ttl-chip,
-.ttl-popover-title,
 .btn-tiny,
 .btn-sm,
 .btn-xs,

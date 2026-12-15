@@ -66,6 +66,7 @@ import CommandPalette from './components/common/CommandPalette.vue'
 import SettingsModal from './components/settings/SettingsModal.vue'
 import DiagnosticsModal from './components/settings/DiagnosticsModal.vue'
 import { useConnectionsStore } from './stores/connections.js'
+import { useSSHProfilesStore } from './stores/sshProfiles.js'
 import { useSettingsStore } from './stores/settings.js'
 import { useUpdateStore } from './stores/update.js'
 import { useWorkspaceStore } from './stores/workspace.js'
@@ -80,10 +81,26 @@ import { useI18n } from './i18n/index.js'
 import { getLocalReleaseNotes } from './utils/releaseNotes.js'
 
 const connectionsStore = useConnectionsStore()
+const sshProfilesStore = useSSHProfilesStore()
 const settingsStore = useSettingsStore()
 const updateStore = useUpdateStore()
 const workspaceStore = useWorkspaceStore()
 const { t, lang } = useI18n()
+
+function localAPIConfig() {
+  return [settingsStore.localApiEnabled, settingsStore.localApiPort, settingsStore.localApiRedisEnabled, settingsStore.localApiAuthDisabled].join(':')
+}
+
+async function refreshSharedConfig() {
+  const before = localAPIConfig()
+  await Promise.all([settingsStore.load(), sshProfilesStore.load(true), connectionsStore.loadConnections(true)])
+  if (before !== localAPIConfig() && connectionsStore.globalToastOk) {
+    connectionsStore.showGlobalToast(lang.value === 'en'
+      ? 'Local API settings changed. Save settings here to apply them to this instance.'
+      : '本地 API 设置已变更。如需应用到本实例，请在本窗口重新保存设置。', false)
+  }
+}
+
 async function acknowledgeUnknown(scope) {
   if (await askConfirmation(t('reliability.verifyWriteConfirm'))) acknowledgeWrite(scope)
 }
@@ -98,7 +115,7 @@ async function requestCloseApp() {
     // Keep in-flight saves protected even if heartbeat marked it disconnected.
     const applyingUpdate = updateStore.restarting || updateStore.readyToRestart
     const dirty = hasUnsavedEdits()
-    if (connectionsStore.connectedIds.size === 0 && !hasSavingEdits() && !(applyingUpdate && dirty)) {
+    if (connectionsStore.connectedIds.size === 0 && !hasSavingEdits() && !((applyingUpdate || workspaceStore.activeConfigInvalidated) && dirty)) {
       await closeApp()
       return true
     }
@@ -256,6 +273,7 @@ onMounted(async () => {
   // Cmd/Ctrl+R 刷新当前 key，Esc 关闭最上层浮层
   installGlobalShortcuts()
   await Promise.all([connectionsStore.loadConnections(), settingsStore.load()])
+  window.addEventListener('focus', refreshSharedConfig)
   // 屏蔽原生右键菜单（输入框/可编辑区域保留，编辑器行首的自定义菜单另行处理）
   document.addEventListener('contextmenu', suppressContextMenu)
   window.addEventListener('literedis:command-palette', togglePalette)
@@ -274,6 +292,7 @@ function suppressContextMenu(e) {
 }
 
 onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshSharedConfig)
   if (typeof disposeCloseRequest === 'function') disposeCloseRequest()
   if (typeof disposeCloseKeyRequest === 'function') disposeCloseKeyRequest()
   window.removeEventListener('literedis:quit', requestCloseApp)

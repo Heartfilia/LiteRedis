@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	storeMu    sync.RWMutex
+	storeMu    sync.Mutex
 	configPath string
 )
 
@@ -184,9 +184,7 @@ func ensureConnectionOrder(store *ConfigStore) {
 
 // ListConnections 返回所有连接配置
 func ListConnections() ([]ConnectionConfig, error) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return nil, err
 	}
@@ -230,13 +228,11 @@ func SaveConnection(cfg ConnectionConfig) (ConnectionConfig, error) {
 	}
 	cfg.Environment = environment
 
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return cfg, err
 	}
+	defer release()
 	if err := resolveConnectionSSH(store, &cfg); err != nil {
 		return cfg, err
 	}
@@ -282,8 +278,11 @@ func SaveConnection(cfg ConnectionConfig) (ConnectionConfig, error) {
 		found := false
 		for i, c := range store.Connections {
 			if c.ID == cfg.ID {
+				if !cfg.UpdatedAt.Equal(c.UpdatedAt) {
+					return cfg, errStaleConfig
+				}
 				cfg.CreatedAt = c.CreatedAt
-				cfg.UpdatedAt = now
+				cfg.UpdatedAt = nextUpdatedAt(c.UpdatedAt)
 				cfg.SortOrder = c.SortOrder
 				store.Connections[i] = cfg
 				found = true
@@ -291,10 +290,7 @@ func SaveConnection(cfg ConnectionConfig) (ConnectionConfig, error) {
 			}
 		}
 		if !found {
-			cfg.CreatedAt = now
-			cfg.UpdatedAt = now
-			cfg.SortOrder = len(store.Connections)
-			store.Connections = append(store.Connections, cfg)
+			return cfg, errStaleConfig
 		}
 	}
 
@@ -310,24 +306,29 @@ func SaveConnection(cfg ConnectionConfig) (ConnectionConfig, error) {
 }
 
 func ReorderConnections(items []ConnectionOrderItem) error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 
 	orderByID := make(map[string]ConnectionOrderItem, len(items))
 	for _, item := range items {
 		orderByID[item.ID] = item
 	}
 
+	if len(orderByID) != len(items) || len(items) != len(store.Connections) {
+		return errStaleConfig
+	}
 	for i, conn := range store.Connections {
-		if item, ok := orderByID[conn.ID]; ok {
+		item, ok := orderByID[conn.ID]
+		if !ok || !item.UpdatedAt.Equal(conn.UpdatedAt) {
+			return errStaleConfig
+		}
+		if conn.Group != item.Group || conn.SortOrder != item.SortOrder {
 			store.Connections[i].Group = item.Group
 			store.Connections[i].SortOrder = item.SortOrder
-			store.Connections[i].UpdatedAt = time.Now()
+			store.Connections[i].UpdatedAt = nextUpdatedAt(conn.UpdatedAt)
 		}
 	}
 
@@ -350,13 +351,11 @@ func ReorderConnections(items []ConnectionOrderItem) error {
 
 // DeleteConnection 删除连接配置
 func DeleteConnection(id string) error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 
 	newConns := store.Connections[:0]
 	for _, c := range store.Connections {
@@ -370,10 +369,7 @@ func DeleteConnection(id string) error {
 
 // GetConnection 通过 ID 获取连接配置
 func GetConnection(id string) (*ConnectionConfig, error) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return nil, err
 	}
@@ -391,9 +387,7 @@ func GetConnection(id string) (*ConnectionConfig, error) {
 
 // GetSettings 获取全局设置
 func GetSettings() (AppSettings, error) {
-	storeMu.RLock()
-	defer storeMu.RUnlock()
-	store, err := loadStore()
+	store, err := readStore()
 	if err != nil {
 		return DefaultSettings(), err
 	}
@@ -405,12 +399,15 @@ func GetSettings() (AppSettings, error) {
 
 // SaveSettings 保存全局设置
 func SaveSettings(s AppSettings) error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
+	if s.Revision != store.Settings.Revision {
+		return errStaleConfig
+	}
+	s.Revision++
 	defaults := DefaultSettings()
 	// 用户显式保存过设置，标记迁移完成，后续不再把 20 改成 200
 	s.ScanDefaultMigrated = true
@@ -494,29 +491,21 @@ func SaveSettings(s AppSettings) error {
 	if s.LocalAPIPort < 1024 || s.LocalAPIPort > 65535 {
 		s.LocalAPIPort = defaults.LocalAPIPort
 	}
-	// 保存设置时保留「已看过更新说明的版本」与「已看过引导」，避免设置一保存又弹一次
-	if s.LastSeenVersion == "" {
-		s.LastSeenVersion = store.Settings.LastSeenVersion
-	}
-	if !s.OnboardingDone {
-		s.OnboardingDone = store.Settings.OnboardingDone
-	}
-	// 命令历史同理：前端保存设置不会带这个字段，清空要显式调用 ClearCommandHistory
-	if s.CommandHistory == nil {
-		s.CommandHistory = store.Settings.CommandHistory
-	}
+	// 独立写入的字段总是保留磁盘最新值，不能被旧设置快照回退。
+	s.LastSeenVersion = store.Settings.LastSeenVersion
+	s.OnboardingDone = store.Settings.OnboardingDone
+	s.CommandHistory = store.Settings.CommandHistory
 	store.Settings = s
 	return saveStore(store)
 }
 
 // MarkOnboardingDone 记录首次使用向导已看过（之后不再弹）
 func MarkOnboardingDone() error {
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 	if store.Settings.OnboardingDone {
 		return nil
 	}
@@ -530,12 +519,11 @@ func MarkVersionSeen(version string) error {
 	if version == "" {
 		return nil
 	}
-	storeMu.Lock()
-	defer storeMu.Unlock()
-	store, err := loadStore()
+	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
+	defer release()
 	if store.Settings.LastSeenVersion == version {
 		return nil
 	}
