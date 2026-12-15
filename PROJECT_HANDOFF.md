@@ -144,11 +144,11 @@
 LiteRedis 是一个跨平台 Redis 桌面客户端，使用 Wails 将 Go 后端能力绑定到 Vue 前端。
 
 - 桌面框架：Wails `v2.12.0`。
-- 后端：Go `1.26.11+`（标准库安全修复基线，包含 GO-2026-6859 修复），Redis 客户端为 `go-redis/v9`。
+- 后端：Go `1.26.12+`（包含 GO-2026-7052 修复），Redis 客户端为 `go-redis/v9`。
 - 前端：Vue 3、Pinia、Vite。
 - 连接能力：普通 Redis、Cluster、SSH 隧道、HTTP/SOCKS Proxy、多 DB。
 - 数据能力：Key 扫描和搜索，String/Hash/List/Set/ZSet 等类型查看与编辑，分页加载，内置 Redis Console。
-- 发布能力：GitHub tag 作为版本号，GitHub Actions 只在推送 tag 时构建：test job 先跑 lint / vet / build / 单测及依赖安全检查，通过后出 macOS/Linux/Windows 包并发布 GitHub Releases。按用户要求关闭发布 CI 的 Playwright 冒烟测试，保留本地 `npm run e2e`。push main 不触发任何流水线。
+- 发布能力：推送 `main` 自动运行 lint / vet / build / 单测及依赖安全检查。推送 `v*` 标签时复用同一套 CI，并校验双语更新说明，通过后才打包并发布 GitHub Release。Playwright 冒烟测试仍在本地通过 `npm run e2e` 运行。
 
 关键调用链：
 
