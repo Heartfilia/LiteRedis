@@ -33,6 +33,7 @@ const RELEASE_085_NOTES = {
   zh: `## v0.8.5 更新内容（相较 v0.8.4）
 * macOS 新增 Intel 安装包，应用内更新按当前架构选择 Intel 或 Apple Silicon 版本
 * Windows x64 同时提供安装版和便携版。点击「执行更新」后，安装版在原目录升级（需确认系统权限），便携版只替换自身
+* Windows 便携版从同一文件流校验并复制更新包。更新失败时先释放文件，再提示失败步骤和原因。
 * 更新重启前会检查未保存的草稿，保存期间不会强制退出。暂缓退出后可点「重启以更新」，无需重新下载
 * 设置页与主界面统一为低饱和系统材质：细边框、轻阴影与清晰的表单层次，简化分区装饰并提升提示文字对比度，适配浅色和深色主题；原有设置布局与操作保持不变
 * JSON 导入导出升级为带版本的无损格式：键名、Hash / Stream 字段、集合成员和值使用明确的 UTF-8 / Base64 编码，保留任意字节，继续兼容旧版 JSON 数组导入；新版文件需使用支持此格式的 LiteRedis 导入
@@ -46,6 +47,7 @@ const RELEASE_085_NOTES = {
   en: `## What’s new in v0.8.5 (since v0.8.4)
 * Intel Macs now have a dedicated installer. In-app updates select the Intel or Apple Silicon package matching the running app
 * Windows x64 offers both an installer and a portable app. In-app updates upgrade the installed copy in its original folder with a Windows permission prompt, or replace only the portable executable
+* Windows portable updates verify and copy the package from the same stream. If an update fails, the updater closes the files before reporting which step failed and why.
 * LiteRedis checks for unsaved drafts before restarting and won't quit while saving. If you postpone quitting, choose Restart to update without downloading again
 * Settings and the main workspace share a calmer system material with subtle borders, lighter shadows and clear form surfaces. Section decoration is simplified and hint contrast improved in light and dark themes, with existing settings layout and behavior preserved
 * JSON import/export uses a versioned lossless format with explicit UTF-8 / Base64 encoding for keys, Hash / Stream fields, collection members and values. Legacy JSON arrays remain importable; new files require a LiteRedis version supporting this format

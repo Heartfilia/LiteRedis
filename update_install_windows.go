@@ -87,7 +87,7 @@ func installDownloadedUpdate(assetPath string, asset ReleaseAsset, manifest []by
 		probe.Close()
 		_ = os.Remove(probe.Name())
 	}
-	if err := startWindowsUpdate(exe, assetPath, digest, installed); err != nil {
+	if err := startWindowsUpdate(exe, assetPath, digest, installed, nil); err != nil {
 		return "", false, err
 	}
 	if installed {
@@ -98,7 +98,7 @@ func installDownloadedUpdate(assetPath string, asset ReleaseAsset, manifest []by
 
 // Keep the helper at the current user's privilege level. Only the verified
 // NSIS installer requests UAC. Paths are data, never interpolated into code.
-func startWindowsUpdate(exe, assetPath, digest string, installed bool) error {
+func startWindowsUpdate(exe, assetPath, digest string, installed bool, diagnostics *os.File) error {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		return err
@@ -108,7 +108,12 @@ func startWindowsUpdate(exe, assetPath, digest string, installed bool) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Dir = system
 	cmd.Env = append(os.Environ(), "LR_PARENT="+strconv.Itoa(os.Getpid()), "LR_TARGET="+exe,
-		"LR_PACKAGE="+assetPath, "LR_SHA256="+digest, "LR_INSTALLED="+strconv.FormatBool(installed))
+		"LR_PACKAGE="+assetPath, "LR_SHA256="+digest, "LR_INSTALLED="+strconv.FormatBool(installed),
+		"LR_UPDATE_DIAGNOSTICS="+strconv.FormatBool(diagnostics != nil))
+	if diagnostics != nil {
+		// Pass the handle directly: the app exits before the helper reports errors.
+		cmd.Stderr = diagnostics
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

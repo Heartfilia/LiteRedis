@@ -21,6 +21,7 @@ jobs:
     needs: test
     runs-on: macos-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: arm64
@@ -44,11 +45,16 @@ jobs:
       - name: Install Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
-      - name: Build and verify architecture
+      - name: Build macOS app
         run: |
           node .github/scripts/set-product-version.mjs
           wails build -platform darwin/${{ matrix.arch }} -clean -ldflags "-X main.AppVersion=$GITHUB_REF_NAME"
-          lipo -verify_arch ${{ matrix.cpu }} build/bin/LiteRedis.app/Contents/MacOS/LiteRedis
+
+      - name: Verify macOS architecture
+        run: |
+          binary=build/bin/LiteRedis.app/Contents/MacOS/LiteRedis
+          xcrun lipo "$binary" -archs
+          xcrun lipo "$binary" -verify_arch "${{ matrix.cpu }}"
 
       - name: Package .app → dmg
         run: |
@@ -160,7 +166,7 @@ jobs:
         run: wails build -platform windows/amd64 -nsis -clean -ldflags "-X main.AppVersion=$env:GITHUB_REF_NAME"
 
       - name: Verify installed path detection and portable update handoff
-        run: go test -count=1 -timeout 90s -run '^TestWindows' .
+        run: go test -v -count=1 -timeout 90s -run '^TestWindows' .
 
       - name: Check installation, upgrade and uninstall in a temporary directory
         timeout-minutes: 5
