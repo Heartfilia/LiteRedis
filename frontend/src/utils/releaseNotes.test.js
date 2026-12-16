@@ -118,7 +118,7 @@ test('CI 拒绝任何一门语言为空或缺失的条目，查询也不回退�
 })
 
 test('预览版通过完整标签校验，离线说明和发布链接均指向该预览版', () => {
-  for (const tag of ['v0.8.5-beta.1', 'v0.8.5-beta.2']) {
+  for (const tag of ['v0.8.5-beta.1', 'v0.8.5-beta.2', 'v0.8.5-beta.3']) {
     assert.equal(validateReleaseNotes(tag), true)
     for (const locale of ['zh-CN', 'en-US']) {
       const notes = getLocalReleaseNotes(tag, locale)

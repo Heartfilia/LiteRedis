@@ -60,7 +60,7 @@ const RELEASE_085_NOTES = {
 * Second-resolution transfers skip keys with less than one second remaining. When JSON export exceeds import budgets, keep compatible keys only, keep all or cancel. Per-key limits are 32 MiB / 100,000 items for export and 5 MiB / 10,000 items for import, with a 64 MiB file limit.`,
 }
 
-// 两次预览共用相较 v0.8.4 的功能摘要，版本标题和新增项分别登记。
+// 各预览版共用相较 v0.8.4 的功能摘要，版本标题和新增项分别登记。
 const RELEASE_085_BETA_FEATURES = {
   zh: `* 在已加载的 Key 中按类型、TTL、内存和元素数筛选、排序。需要时再补充元数据，不自动扫描全库。
 * 跨连接或 DB 只读对比 Key，可查看 JSON 结构和原文差异。两侧分别读取，每侧最多 1 MiB、5,000 项。
@@ -82,6 +82,16 @@ export const PENDING_RELEASE_NOTES = {
 
 export const RELEASE_NOTES = {
   '0.8.5': RELEASE_085_NOTES,
+  '0.8.5-beta.3': {
+    zh: `## v0.8.5-beta.3 预览版（相较 v0.8.4）
+* Linux x64 打包改用 Ubuntu 官方软件源，避免无关的第三方源访问失败中断构建。
+* 可在设置中离线查看本版中英文更新说明，项目首页提供双语安装指南和操作示例。
+${RELEASE_085_BETA_FEATURES.zh}`,
+    en: `## v0.8.5-beta.3 preview (since v0.8.4)
+* Linux x64 builds now use the official Ubuntu archives so an unavailable third-party repository no longer blocks packaging.
+* Read this version’s notes offline in Settings, or switch between English and Chinese in the project README for installation instructions and examples.
+${RELEASE_085_BETA_FEATURES.en}`,
+  },
   '0.8.5-beta.2': {
     zh: `## v0.8.5-beta.2 预览版（相较 v0.8.4）
 * 设置中的「查看新功能」可离线显示本次预览版的中英文说明。项目首页也可切换中英文，查看安装指南和常见操作示例。
