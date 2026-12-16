@@ -117,6 +117,21 @@ test('CI 拒绝任何一门语言为空或缺失的条目，查询也不回退�
   }
 })
 
+test('预览版通过完整标签校验，离线说明和发布链接均指向该预览版', () => {
+  for (const tag of ['v0.8.5-beta.1', 'v0.8.5-beta.2']) {
+    assert.equal(validateReleaseNotes(tag), true)
+    for (const locale of ['zh-CN', 'en-US']) {
+      const notes = getLocalReleaseNotes(tag, locale)
+      assert.equal(notes.version, tag.slice(1))
+      assert.equal(notes.url, `https://github.com/Heartfilia/LiteRedis/releases/tag/${tag}`)
+      assert.ok(notes.body.includes(tag))
+      assert.match(notes.body, locale === 'zh-CN' ? /预览版/ : /preview/)
+    }
+  }
+  assert.equal(validateReleaseNotes('v0.8.5-beta.9999'), false)
+  assert.equal(getLocalReleaseNotes('v0.8.5-beta.9999'), null)
+})
+
 test('v0.8.5 has exact bilingual notes for packaging, updates and lossless JSON', () => {
   assert.equal(validateReleaseNotes('v0.8.5'), true)
   for (const language of ['zh', 'en']) {

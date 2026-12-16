@@ -60,6 +60,20 @@ const RELEASE_085_NOTES = {
 * Second-resolution transfers skip keys with less than one second remaining. When JSON export exceeds import budgets, keep compatible keys only, keep all or cancel. Per-key limits are 32 MiB / 100,000 items for export and 5 MiB / 10,000 items for import, with a 64 MiB file limit.`,
 }
 
+// 两次预览共用相较 v0.8.4 的功能摘要，版本标题和新增项分别登记。
+const RELEASE_085_BETA_FEATURES = {
+  zh: `* 在已加载的 Key 中按类型、TTL、内存和元素数筛选、排序。需要时再补充元数据，不自动扫描全库。
+* 跨连接或 DB 只读对比 Key，可查看 JSON 结构和原文差异。两侧分别读取，每侧最多 1 MiB、5,000 项。
+* 单个或批量设置过期时间，支持永久、相对时长和本地指定时间。改名不覆盖已有 Key，删除 List 元素前核对位置和值。
+* JSON 导出用 UTF-8 或 Base64 保留二进制数据，提示哪些记录超出回导上限。导入前先校验整个文件，仍可读取旧版 JSON。
+* 新增 Intel Mac 安装包。Windows x64 安装版与便携版可同时运行，共享连接和设置，各自保留当前 DB 和草稿。更新时只升级当前副本，重启前检查未保存内容。`,
+  en: `* Filter and sort loaded keys by type, TTL, memory or item count. Fetch missing metadata on demand without starting a full database scan.
+* Compare keys across connections or databases in read-only mode. View JSON structure or raw text differences. Each side is read separately, up to 1 MiB and 5,000 items.
+* Set a duration, a local expiry time or no expiry for one key or a batch. Renames never overwrite existing keys. List deletions check both the index and the value.
+* JSON exports preserve binary data using UTF-8 or Base64 and flag entries that exceed import limits. Imports validate the entire file before writing and still accept legacy JSON.
+* Intel Macs have a dedicated download. The Windows x64 installer and portable editions can run side by side, sharing connections and settings while keeping separate DB selections and drafts. Updates target the running copy and check for unsaved work before restarting.`,
+}
+
 // 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。
 export const PENDING_RELEASE_NOTES = {
   zh: '## 待发布更新\n暂无新的待发布内容。',
@@ -68,6 +82,18 @@ export const PENDING_RELEASE_NOTES = {
 
 export const RELEASE_NOTES = {
   '0.8.5': RELEASE_085_NOTES,
+  '0.8.5-beta.2': {
+    zh: `## v0.8.5-beta.2 预览版（相较 v0.8.4）
+* 设置中的「查看新功能」可离线显示本次预览版的中英文说明。项目首页也可切换中英文，查看安装指南和常见操作示例。
+${RELEASE_085_BETA_FEATURES.zh}`,
+    en: `## v0.8.5-beta.2 preview (since v0.8.4)
+* Open View new features in Settings to read this preview’s notes offline in English or Chinese. The project README now offers both languages, with installation instructions and practical examples.
+${RELEASE_085_BETA_FEATURES.en}`,
+  },
+  '0.8.5-beta.1': {
+    zh: `## v0.8.5-beta.1 预览版（相较 v0.8.4）\n${RELEASE_085_BETA_FEATURES.zh}`,
+    en: `## v0.8.5-beta.1 preview (since v0.8.4)\n${RELEASE_085_BETA_FEATURES.en}`,
+  },
   '0.8.4': RELEASE_084_NOTES,
   '0.7.0': `## 连接与标签
 * 新增顶部连接标签栏：多个连接并排切换，可拖拽排序、中键关闭，每个连接保留自己的浏览状态（默认关闭，在 设置 → 其他设置 里开启）
