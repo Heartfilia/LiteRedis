@@ -82,6 +82,14 @@ export const PENDING_RELEASE_NOTES = {
 
 export const RELEASE_NOTES = {
   '0.8.5': RELEASE_085_NOTES,
+  '0.8.5-beta.4': {
+    zh: `## v0.8.5-beta.4 预览版（相较 v0.8.4）
+${RELEASE_085_BETA_FEATURES.zh}
+* 设置中可离线查看本版中英文更新说明。项目首页提供双语安装指南和常见操作示例。`,
+    en: `## v0.8.5-beta.4 preview (since v0.8.4)
+${RELEASE_085_BETA_FEATURES.en}
+* Read this version’s notes offline in English or Chinese in Settings. The project README includes installation instructions and practical examples in both languages.`,
+  },
   '0.8.5-beta.3': {
     zh: `## v0.8.5-beta.3 预览版（相较 v0.8.4）
 * Linux x64 打包改用 Ubuntu 官方软件源，避免无关的第三方源访问失败中断构建。
