@@ -24,6 +24,7 @@
         {{ treeMode ? t('keyEditor.jsonTextView') : t('keyEditor.jsonTreeView') }}
       </button>
       <button class="btn-action" :class="{ copied }" :disabled="readOnlyPreview" @click="copyValue">{{ copied ? '✓ ' + t('keyEditor.copied') : t('keyEditor.copy') }}</button>
+      <DraftComparison v-if="isDirty && !readOnlyPreview && !saving" class="btn-action" :title="keyValue.key" :original="originalVal" :draft="localVal" />
       <button
         :class="[isDirty ? 'btn-primary' : 'btn-action', { 'success-flash': saveFlashing, 'error-flash': errorFlashing }]"
         @click="save"
@@ -58,6 +59,7 @@ import { registerEditorGuard, editResultMessage } from '../../utils/editSafety.j
 import FloatingMessage from '../common/FloatingMessage.vue'
 import JsonViewer from '../common/JsonViewer.vue'
 import ConflictComparison from './ConflictComparison.vue'
+import DraftComparison from './DraftComparison.vue'
 import StringRangePreview from './StringRangePreview.vue'
 import './editorShared.css'
 
@@ -190,6 +192,14 @@ function toggleTreeView() {
 // 恢复成该 key 在 Redis 中的原始 value（未保存的改动会被丢弃）
 function restoreJson() {
   localVal.value = originalVal.value
+  if (treeMode.value) {
+    try {
+      treeData.value = parseJsonLossless(localVal.value)
+    } catch {
+      treeMode.value = false
+      treeData.value = null
+    }
+  }
   formatApplied.value = false
   ok.value = true
   msg.value = t('keyEditor.jsonRestored')
@@ -315,6 +325,7 @@ textarea:focus { border-color: rgba(96, 165, 250, 0.92); box-shadow: 0 0 0 3px r
 }
 .editor-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;

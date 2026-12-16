@@ -22,6 +22,7 @@
               :title="treeMode ? t('keyEditor.jsonTextView') : t('keyEditor.jsonTreeView')"
               @click="toggleTreeView"
             >{{ treeMode ? t('keyEditor.jsonTextView') : t('keyEditor.jsonTreeView') }}</button>
+            <DraftComparison v-if="show && editable && !saving && localContent !== content" class="btn-json-modal" :title="title" :original="content" :draft="localContent" />
             <button
               v-if="editable && !saving"
               class="btn-save-modal"
@@ -75,6 +76,7 @@ import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import JsonViewer from '../common/JsonViewer.vue'
+import DraftComparison from './DraftComparison.vue'
 import { formatJsonLossless, parseJsonLossless } from '../../utils/losslessJson.js'
 import { registerEditorGuard, confirmDiscardEdits } from '../../utils/editSafety.js'
 

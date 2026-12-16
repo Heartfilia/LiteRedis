@@ -12,12 +12,13 @@
       @click="toggleRow(row)"
       @contextmenu.stop.prevent="openNodeMenu($event, row)"
     >
-      <span v-if="row.isContainer" class="json-caret">{{ expandedPaths.has(row.path) ? '▾' : '▸' }}</span>
+      <span v-if="matches" class="json-key">{{ jsonPathFor(data, row.path) }}</span>
+      <span v-else-if="row.isContainer" class="json-caret">{{ expandedPaths.has(row.path) ? '▾' : '▸' }}</span>
       <span v-else class="json-caret placeholder" />
-      <span v-if="row.label !== null" class="json-key">{{ row.label }}</span>
-      <span v-if="row.label !== null" class="json-sep">:</span>
-      <span v-if="!row.isContainer" class="json-value" :class="valueClass(row.value)">{{ displayValue(row.value) }}</span>
-      <span v-else class="json-summary">{{ summary(row) }}</span>
+      <span v-if="!matches && row.label !== null" class="json-key">{{ row.label }}</span>
+      <span v-if="matches || row.label !== null" class="json-sep">:</span>
+      <span v-if="!row.isContainer" class="json-value" :class="valueClass(row.value)" :title="timeHint(row.value)">{{ displayValue(row.value) }}</span>
+      <span v-else class="json-summary" :class="{ 'is-result': matches }">{{ summary(row) }}</span>
     </div>
     <div v-if="bottomPad" class="json-pad" :style="{ height: bottomPad + 'px' }" aria-hidden="true" />
 
@@ -31,8 +32,9 @@
         @click.stop
         @contextmenu.prevent
       >
-        <button class="json-menu-item" @click="copyMenu('key')">{{ t('keyEditor.jsonCopyKey') }}</button>
+        <button v-if="menu.key !== null" class="json-menu-item" @click="copyMenu('key')">{{ t('keyEditor.jsonCopyKey') }}</button>
         <button class="json-menu-item" @click="copyMenu('value')">{{ t('keyEditor.jsonCopyValue') }}</button>
+        <button class="json-menu-item" @click="copyMenu('path')">{{ t('keyEditor.jsonCopyPath') }}</button>
       </div>
       <div
         v-if="tip"
@@ -49,12 +51,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
-import { flattenJsonRows } from '../../utils/jsonTree.js'
+import { flattenJsonRows, jsonPathFor, timestampPreview } from '../../utils/jsonTree.js'
 import { useVariableVirtualizer } from '../../utils/virtualList.js'
 import { JsonNumber, stringifyJsonLossless, formatJsonLossless } from '../../utils/losslessJson.js'
 
 const props = defineProps({
   data: { type: null, default: null },
+  matches: { type: Object, default: null },
   wrap: { type: Boolean, default: false },
 })
 
@@ -71,7 +74,7 @@ watch(
   }
 )
 
-const rows = computed(() => flattenJsonRows(props.data, (path) => expandedPaths.value.has(path)))
+const rows = computed(() => props.matches?.rows ?? flattenJsonRows(props.data, (path) => expandedPaths.value.has(path)))
 
 // 大 JSON 只渲染可视区附近的行；换行模式下行高不固定，用变高窗口
 const rootRef = ref(null)
@@ -79,7 +82,7 @@ const virtualizer = useVariableVirtualizer({
   containerRef: rootRef,
   items: rows,
   keyOf: (row) => row.path,
-  resetToken: () => props.data,
+  resetToken: () => props.matches ?? props.data,
   estimate: () => (props.wrap ? 44 : 22),
   overscan: 10,
   threshold: 200,
@@ -109,7 +112,7 @@ const windowRows = computed(() => {
 })
 
 function toggleRow(row) {
-  if (!row.isContainer) return
+  if (props.matches || !row.isContainer) return
   const next = new Set(expandedPaths.value)
   if (next.has(row.path)) next.delete(row.path)
   else next.add(row.path)
@@ -120,7 +123,14 @@ function summary(row) {
   const value = row.value
   const isArray = Array.isArray(value)
   const count = isArray ? value.length : Object.keys(value).length
-  return (isArray ? '[' : '{') + ' ' + count + ' 项 ' + (isArray ? ']' : '}')
+  return (isArray ? '[ ' : '{ ') + t('keyEditor.jsonItems', { n: count }) + (isArray ? ' ]' : ' }')
+}
+
+function timeHint(value) {
+  const time = timestampPreview(value)
+  if (!time) return undefined
+  return t(time.seconds ? 'keyEditor.jsonSeconds' : 'keyEditor.jsonMillis') + '\n' +
+    t('keyEditor.jsonLocal') + ': ' + time.local + '\nUTC: ' + time.utc
 }
 
 function valueClass(value) {
@@ -138,8 +148,13 @@ function displayValue(value) {
   return String(value)
 }
 
-// ---- 右键菜单：复制 key / value ----
-const menu = reactive({ visible: false, x: 0, y: 0, key: '', value: '' })
+// ---- 右键菜单：复制 key / value / JSONPath ----
+const menu = reactive({ visible: false, x: 0, y: 0, key: '', value: null, path: '' })
+watch([() => props.data, () => props.matches], () => {
+  menu.visible = false
+  menu.value = null
+  if (rootRef.value) rootRef.value.scrollLeft = 0
+})
 const tip = ref('')
 const tipX = ref(0)
 const tipY = ref(0)
@@ -150,21 +165,22 @@ function valueText(value) {
   if (value === undefined) return ''
   if (value === null) return 'null'
   if (typeof value === 'object') {
+    const raw = stringifyJsonLossless(value)
     try {
-      return formatJsonLossless(stringifyJsonLossless(value))
-    } catch (e) {
-      return String(value)
+      return formatJsonLossless(raw)
+    } catch {
+      return raw
     }
   }
   return String(value)
 }
 
 function openNodeMenu(event, row) {
-  if (row.label === null || row.label === undefined) return
-  menu.key = String(row.label)
-  menu.value = valueText(row.value)
-  const width = 150
-  const height = 84
+  menu.key = row.label === null ? null : String(row.label)
+  menu.value = row.value
+  menu.path = jsonPathFor(props.data, row.path)
+  const width = 160
+  const height = 106
   menu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8))
   menu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8))
   menu.visible = true
@@ -182,10 +198,10 @@ function showTip(text) {
 }
 
 async function copyMenu(kind) {
-  const text = kind === 'key' ? menu.key : menu.value
   menu.visible = false
+  const text = kind === 'value' ? valueText(menu.value) : menu[kind]
   const ok = await copyToClipboard(text)
-  if (ok) showTip(t('keyEditor.jsonCopied'))
+  showTip(t(ok ? 'keyEditor.jsonCopied' : 'keyTree.copyFailed'))
 }
 
 function onDocumentMousedown(event) {
@@ -197,6 +213,7 @@ function onDocumentMousedown(event) {
 
 function onDocumentKeydown(event) {
   if (event.key === 'Escape' && menu.visible) {
+    event.stopPropagation()
     menu.visible = false
   }
 }
@@ -280,10 +297,12 @@ onBeforeUnmount(() => {
 .json-value.number { color: var(--json-number, #b45309); }
 .json-value.boolean { color: var(--json-boolean, #a21caf); }
 .json-value.null { color: var(--json-null, #94a3b8); }
+.json-value[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .json-summary {
   color: var(--json-summary, #64748b);
   cursor: pointer;
 }
+.json-summary.is-result { cursor: default; }
 
 /* 右键菜单 */
 .json-menu {

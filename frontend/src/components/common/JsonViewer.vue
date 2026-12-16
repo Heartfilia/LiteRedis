@@ -1,6 +1,10 @@
 <template>
   <div class="json-viewer" :class="`theme-${theme}`">
     <div class="json-viewer-bar">
+      <input v-model="query" type="search" maxlength="256" spellcheck="false" autocomplete="off"
+        :placeholder="t('keyEditor.jsonSearch')" :aria-label="t('keyEditor.jsonSearch')"
+        @keydown.esc.stop.prevent="query = ''" />
+      <span v-if="matches" role="status">{{ t(matches.limited ? 'keyEditor.jsonPartial' : 'keyEditor.jsonCount', { n: matches.rows.length }) }}</span>
       <button
         class="json-wrap-btn"
         :class="{ active: wrap }"
@@ -16,18 +20,19 @@
       </button>
     </div>
     <div class="json-viewer-body">
-      <JsonTree :data="data" :wrap="wrap" />
+      <JsonTree :data="data" :wrap="wrap" :matches="matches" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, toRaw, watch } from 'vue'
+import { searchJsonRows } from '../../utils/jsonTree.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import JsonTree from './JsonTree.vue'
 
-defineProps({
+const props = defineProps({
   data: { type: null, default: null },
 })
 
@@ -36,6 +41,16 @@ const { t } = useI18n()
 const theme = computed(() => settingsStore.themeMode || 'light')
 // 默认不换行，长内容横向滚动；打开后按面板宽度折行
 const wrap = ref(false)
+const query = ref('')
+const term = ref('')
+watch(() => props.data, () => { query.value = '' })
+watch(query, (value, _, onCleanup) => {
+  if (!value) { term.value = ''; return }
+  const timer = setTimeout(() => { term.value = value }, 150)
+  onCleanup(() => clearTimeout(timer))
+})
+// Parsed trees are replaced as a whole. Avoid proxying every collapsed node.
+const matches = computed(() => term.value ? searchJsonRows(toRaw(props.data), term.value) : null)
 </script>
 
 <style scoped>
@@ -69,11 +84,27 @@ const wrap = ref(false)
 }
 .json-viewer-bar {
   display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--json-summary);
   justify-content: flex-end;
   align-items: center;
   padding: 6px 8px 2px;
   flex-shrink: 0;
 }
+.json-viewer-bar input {
+  flex: 1;
+  min-width: 60px;
+  max-width: 280px;
+  margin-right: auto;
+  padding: 4px 8px;
+  color: var(--json-key);
+  background: transparent;
+  border: 1px solid var(--json-sep);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.json-viewer-bar input::placeholder { color: var(--json-summary); }
 .json-wrap-btn {
   display: inline-flex;
   align-items: center;

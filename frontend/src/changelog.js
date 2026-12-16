@@ -42,6 +42,8 @@ const RELEASE_085_NOTES = {
 * 单个和批量 TTL 可选永久、常用时长或本地指定时间。拒绝零、无效或已过期的输入；批量结果不完整时提示复核。
 * 高级筛选只处理已加载的 Key，可按类型、TTL、内存和元素数筛选或排序。按需补充元数据，不自动扫描全库；未知指标不参与范围匹配。
 * 支持跨已连接实例和 DB 只读对比六种类型，查看 JSON 结构或原文差异。每侧最多 1 MiB、5,000 项，独立读取，不是同一时刻的快照。
+* JSON 树可搜索折叠节点内的字段名和值，右键复制 JSONPath。悬停在疑似秒或毫秒时间戳上，可查看本地时间和 UTC 时间。
+* String 编辑器和集合成员编辑弹窗新增「查看修改」，保存前可按 JSON 结构或原文对比原值与草稿，无需请求 Redis。修复 String 恢复原值后树形视图仍显示旧草稿的问题。
 * 改名不会覆盖已有 Key。List 删除核对原索引和值，中间项需要 Lua 和 LPOS 支持；Hash 搜索结果、主列表和计算结果随编辑及删除同步更新。
 * 秒级序列化迁移跳过剩余不足 1 秒的 Key。JSON 导出遇到超出回导预算的记录时可仅保留兼容项、全部导出或取消。单 Key 导出上限 32 MiB / 10 万项，回导上限 5 MiB / 1 万项，文件上限 64 MiB。`,
   en: `## What’s new in v0.8.5 (since v0.8.4)
@@ -56,6 +58,8 @@ const RELEASE_085_NOTES = {
 * Set single or batch TTLs using persistence, duration presets or a local date and time. Zero, invalid and expired inputs are rejected. Incomplete batch results prompt verification.
 * Filter and sort loaded keys by type, TTL, memory or item count. Load metadata on demand without a full database scan. Unknown measurements are excluded from range matches.
 * Compare six key types across connected instances and DBs in read-only mode, including JSON structure and raw text differences. Each side is read separately with a 1 MiB / 5,000-item limit, not as a synchronized snapshot.
+* Search JSON field names and values inside collapsed nodes and copy JSONPath from the context menu. Hover over possible Unix timestamps in seconds or milliseconds to see local and UTC times.
+* Choose View changes in the String editor and collection dialogs to compare the original and draft locally as JSON or raw text before saving, without querying Redis. Restoring the original String now refreshes the tree view as well.
 * Renaming no longer overwrites existing keys. List deletion checks the original index and value; middle rows require Lua and LPOS. Hash search results, main rows and calculations stay in sync after edits and deletions.
 * Second-resolution transfers skip keys with less than one second remaining. When JSON export exceeds import budgets, keep compatible keys only, keep all or cancel. Per-key limits are 32 MiB / 100,000 items for export and 5 MiB / 10,000 items for import, with a 64 MiB file limit.`,
 }
