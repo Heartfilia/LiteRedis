@@ -34,7 +34,7 @@ onBeforeUnmount(() => { if (disposeEscape) disposeEscape() })
   justify-content: center;
 }
 .settings-card {
-  width: 520px;
+  width: 580px;
   max-width: 95vw;
   max-height: 86vh;
   overflow: hidden;

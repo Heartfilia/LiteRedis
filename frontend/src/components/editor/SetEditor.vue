@@ -33,7 +33,7 @@
             <path d="M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
           </svg>
         </button>
-        <label class="fuzzy-check" :class="{ active: fuzzySearch, disabled: !canToggleFuzzy }" title="模糊搜索需要内容自行带*">
+        <label class="fuzzy-check" :class="{ active: fuzzySearch, disabled: !canToggleFuzzy }" :title="t('keyEditor.fuzzyRequireStar')">
           <input v-model="fuzzySearch" type="checkbox" :disabled="!canToggleFuzzy" />
           <span class="fuzzy-indicator" aria-hidden="true" />
           {{ t('keyEditor.fuzzy') }}
@@ -100,7 +100,7 @@
         v-else-if="searchResults === null ? (!hasMore && totalMembers > 0) : (!searchHasMore && searchResults.length > 0)"
         class="load-more-hint"
       >
-        member:{{ searchResults === null ? totalMembers : searchResults.length }}
+        {{ t('keyEditor.memberTotal', { n: searchResults === null ? totalMembers : searchResults.length }) }}
       </span>
     </div>
 
@@ -784,17 +784,6 @@ async function removeMember(m) {
   color: #93c5fd;
   border-color: rgba(96, 165, 250, 0.42);
   box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.2);
-}
-.set-editor.theme-dark .fuzzy-check.disabled {
-  background: rgba(15, 23, 42, 0.72);
-  color: #475569;
-  border-color: rgba(51, 65, 85, 0.82);
-}
-.set-editor.theme-dark .fuzzy-indicator {
-  background: #475569;
-}
-.set-editor.theme-dark .fuzzy-check.active .fuzzy-indicator {
-  background: #60a5fa;
 }
 .set-editor.theme-dark .count,
 .set-editor.theme-dark .load-more-hint {

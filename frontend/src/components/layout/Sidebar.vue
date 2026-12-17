@@ -8,22 +8,55 @@
     }"
   >
     <div class="sidebar-layers">
-      <!-- 折叠状态：图标列表 + 底部展开按钮 -->
-      <div class="sidebar-layer sidebar-collapsed-layer" :class="{ visible: sidebarCollapsed }">
+      <!-- 图标切换工作区；右侧操作只针对所在行的连接。 -->
+      <div class="sidebar-layer sidebar-collapsed-layer" :class="{ visible: sidebarCollapsed }" :inert="!sidebarCollapsed">
         <div class="sidebar-collapsed-bar">
-          <div class="collapsed-icons">
+          <div ref="compactList" class="collapsed-icons" @scroll="onCompactScroll">
             <div
               v-for="conn in connectedConnections"
               :key="conn.id"
-              class="collapsed-conn-icon"
-              :class="{ active: activeConnID === conn.id, 'collapsed-conn-icon-text': connectionIconCompact(conn) }"
-              :style="{ background: connColor(conn) }"
-              :title="conn.name || conn.host"
-              @click="handleConnect(conn)"
+              class="compact-connection"
+              :class="{ active: activeConnID === conn.id }"
+              role="group"
+              :aria-label="compactName(conn)"
             >
-              <span class="icon-lines">
-                <span v-for="(line, index) in connectionIconLines(conn)" :key="index">{{ line }}</span>
-              </span>
+              <button
+                type="button" class="compact-switch"
+                :title="compactName(conn)" :aria-label="compactName(conn)"
+                :aria-current="activeConnID === conn.id ? 'true' : undefined"
+                :disabled="connectionsStore.isConnecting(conn.id) || disconnecting.has(conn.id)"
+                @click="handleConnect(conn)"
+              >
+                <span class="collapsed-conn-icon"
+                  :class="{ 'collapsed-conn-icon-text': connectionIconCompact(conn) }"
+                  :style="{ background: connColor(conn) }">
+                  <span class="icon-lines">
+                    <span v-for="(line, index) in connectionIconLines(conn)" :key="index">{{ line }}</span>
+                  </span>
+                </span>
+                <span class="compact-status">
+                  <span :class="['conn-dot', connectionStateClass(conn.id)]" />
+                  <EnvironmentBadge :environment="conn.environment" />
+                  <UiIcon v-if="isReadOnlyConn(conn)" name="lock" :size="12" />
+                </span>
+              </button>
+              <div class="compact-actions">
+                <button type="button" :title="`${t('sidebar.diagnostics')} · ${compactName(conn)}`"
+                  :aria-expanded="diagMenu.visible && diagMenu.conn?.id === conn.id"
+                  :disabled="connectionsStore.isConnecting(conn.id) || disconnecting.has(conn.id)"
+                  @click.stop="openDiagMenu($event, conn)">
+                  <UiIcon name="monitor" :size="15" />
+                </button>
+                <button type="button" :title="`${t('sidebar.edit')} · ${compactName(conn)}`"
+                  :disabled="disconnecting.has(conn.id)" @click="openEdit(conn)">
+                  <UiIcon name="edit" :size="14" />
+                </button>
+                <button type="button" class="compact-disconnect" :title="`${t('sidebar.disconnect')} · ${compactName(conn)}`"
+                  :disabled="connectionsStore.isConnecting(conn.id) || disconnecting.has(conn.id)"
+                  @click="disconnectConn(conn.id)">
+                  <UiIcon name="power" :size="14" />
+                </button>
+              </div>
             </div>
           </div>
           <button class="btn-expand-bottom" :title="t('sidebar.expand')" @click="sidebarCollapsed = false">
@@ -36,7 +69,15 @@
         </div>
       </div>
 
-      <div class="sidebar-layer sidebar-expanded-layer" :class="{ visible: !sidebarCollapsed }">
+      <div class="sidebar-layer sidebar-expanded-layer" :class="{ visible: !sidebarCollapsed }" :inert="sidebarCollapsed">
+      <div class="connections-heading">
+        <UiIcon name="connection" />
+        <strong>{{ t('sidebar.connections') }}</strong>
+        <span>{{ connectionsStore.connections.length }}</span>
+        <button type="button" class="btn-icon" :title="t('sidebar.manageConn')" @click="openConnManager()">
+          <UiIcon name="plus" :size="18" />
+        </button>
+      </div>
       <!-- 连接列表（按分组） -->
       <div class="conn-list" tabindex="0" data-kb-container @keydown="onConnListKeydown">
         <!-- 未分组连接 -->
@@ -74,11 +115,10 @@
           @dragover.prevent="onDragOverItem('', conn.id, $event)"
           @drop.prevent="onDropToGroup('', conn.id)"
           @contextmenu.prevent="showCtxMenu($event, conn)"
-          @mouseleave="cancelDelete()"
         >
           <div v-if="isItemDropPreview(conn.id, 'before')" class="drop-indicator before" />
           <div v-if="isItemDropPreview(conn.id, 'after')" class="drop-indicator after" />
-          <div class="conn-main" @click="handleConnect(conn)">
+          <div class="conn-main" :title="conn.name" @click="handleConnect(conn)">
             <span class="conn-avatar" :class="{ 'conn-avatar-text': connectionIconCompact(conn) }" :style="{ background: connColor(conn) }">
               <span class="icon-lines">
                 <span v-for="(line, index) in connectionIconLines(conn)" :key="index">{{ line }}</span>
@@ -134,7 +174,7 @@
             <InlineDeleteConfirm
               v-if="!connectionsStore.isConnected(conn.id) && !connectionsStore.isConnecting(conn.id)"
               class="sidebar-delete-confirm"
-              label="✕"
+              :label="t('sidebar.delete')"
               :confirm-text="t('sidebar.confirmDelete')"
               :reset-token="`${conn.id}:${activeConnID || ''}`"
               :icon-only="true"
@@ -158,8 +198,8 @@
             @dragleave="onDragLeaveContainer"
             @drop.prevent="onDropToGroup(group, '')"
           >
-            <span class="group-arrow">{{ collapsed[group] ? '▶' : '▼' }}</span>
-            <span class="group-name">{{ group }}</span>
+            <UiIcon class="group-arrow" :class="{ expanded: !collapsed[group] }" name="chevron" :size="13" />
+            <span class="group-name" :title="group">{{ group }}</span>
             <span class="group-count">{{ conns.length }}</span>
             <span
               v-if="isGroupDropPreview(group)"
@@ -187,11 +227,10 @@
               @dragover.prevent="onDragOverItem(group, conn.id, $event)"
               @drop.prevent="onDropToGroup(group, conn.id)"
               @contextmenu.prevent="showCtxMenu($event, conn)"
-              @mouseleave="cancelDelete()"
             >
               <div v-if="isItemDropPreview(conn.id, 'before')" class="drop-indicator before" />
               <div v-if="isItemDropPreview(conn.id, 'after')" class="drop-indicator after" />
-              <div class="conn-main" @click="handleConnect(conn)">
+              <div class="conn-main" :title="conn.name" @click="handleConnect(conn)">
                 <span class="conn-avatar" :class="{ 'conn-avatar-text': connectionIconCompact(conn) }" :style="{ background: connColor(conn) }">
               <span class="icon-lines">
                 <span v-for="(line, index) in connectionIconLines(conn)" :key="index">{{ line }}</span>
@@ -247,7 +286,7 @@
                 <InlineDeleteConfirm
                   v-if="!connectionsStore.isConnected(conn.id) && !connectionsStore.isConnecting(conn.id)"
                   class="sidebar-delete-confirm"
-                  label="✕"
+                  :label="t('sidebar.delete')"
                   :confirm-text="t('sidebar.confirmDelete')"
                   :reset-token="`${conn.id}:${activeConnID || ''}`"
                   :icon-only="true"
@@ -258,22 +297,23 @@
           </div>
         </div>
 
-        <div v-if="connectionsStore.connections.length === 0" class="empty-hint">
-          {{ t('sidebar.emptyHint') }}
+        <div v-if="!hasConnections" class="empty-hint">
+          {{ t('sidebar.noConnections') }}
+          <button class="first-connection" type="button" @click="openConnManager()"><UiIcon name="plus" :size="14" />{{ t('connManager.addConn') }}</button>
         </div>
       </div>
 
       <!-- 底部操作区 -->
       <div class="sidebar-footer">
         <div class="sidebar-links">
-          <a class="sidebar-link-icon sidebar-link-share" :title="t('sidebar.quickShare')" @click="openQuickShare()">
+          <button type="button" class="sidebar-link-icon sidebar-link-share" :title="t('sidebar.quickShare')" @click="openQuickShare()">
             <span class="sidebar-link-glyph" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" width="12" height="12" aria-hidden="true">
                 <path d="M2 2L13 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 <path d="M2 2l7 20 4-9 9-4-20-7z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
             </span>
-          </a>
+          </button>
         </div>
         <div class="footer-actions">
           <button
@@ -284,17 +324,7 @@
             @click.stop="toggleThemeMenu"
           >
             <span class="btn-icon-glyph" aria-hidden="true">
-              <!-- 固定的「主题/外观」图标（衣服），不随所选主题变化 -->
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M8.3 3.2 3.5 6.1l1.8 3.2 2-1.1V21h9.4V8.2l2 1.1 1.8-3.2-4.8-2.9a3.9 3.9 0 0 1-7.6 0z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-              </svg>
-            </span>
-          </button>
-          <button class="btn-icon" :title="t('sidebar.manageConn')" @click="openConnManager()">
-            <span class="btn-icon-glyph" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-              </svg>
+              <ThemeIcon :name="settingsStore.themePreference" />
             </span>
           </button>
           <button class="btn-icon btn-settings" :title="t('sidebar.settings')" @click="openSettings()">
@@ -343,13 +373,14 @@
     <!-- 诊断菜单：概览 / 内存体检 / 后续监控 -->
     <Teleport to="body">
       <div
-        v-if="diagMenu.visible"
+        v-if="diagMenu.visible" ref="diagPopup"
         class="ctx-menu diag-menu"
         :class="'theme-' + resolvedThemeMode"
         :style="{ top: diagMenu.y + 'px', left: diagMenu.x + 'px' }"
+        @keydown="moveRovingFocus($event, diagPopup, '.diag-item')"
         @click.stop
       >
-        <div
+        <button type="button"
           v-if="diagMenu.conn && !diagMenu.conn.is_cluster"
           class="ctx-item diag-item"
           @click="pickDiag('overview')"
@@ -358,28 +389,28 @@
             <path d="M4 6.5h7v5H4zM13 6.5h7v5h-7zM4 12.5h7V18H4zM13 12.5h7V18h-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
           </svg>
           <span>{{ t('sidebar.connectionOverview') }}</span>
-        </div>
-        <div class="ctx-item diag-item" @click="pickDiag('memory')">
+        </button>
+        <button type="button" class="ctx-item diag-item" @click="pickDiag('memory')">
           <svg class="diag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M3 12h3.4l2.2-5.6 3.7 11.2 2.3-5.6H21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>{{ t('sidebar.memoryDoctor') }}</span>
-        </div>
-        <div class="ctx-item diag-item" @click="pickDiag('pubsub')">
+        </button>
+        <button type="button" class="ctx-item diag-item" @click="pickDiag('pubsub')">
           <svg class="diag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M4 10.5a11 11 0 0116 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
             <path d="M7 13.5a7 7 0 0110 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
             <circle cx="12" cy="17.5" r="1.6" fill="currentColor"/>
           </svg>
           <span>{{ t('sidebar.pubsub') }}</span>
-        </div>
-        <div class="ctx-item diag-item" @click="pickDiag('monitor')">
+        </button>
+        <button type="button" class="ctx-item diag-item" @click="pickDiag('monitor')">
           <svg class="diag-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M4 19V5M4 19h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             <path d="M7 15.5l3.6-4.2 3 2.6L20 7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>{{ t('sidebar.realtimeMonitor') }}</span>
-        </div>
+        </button>
       </div>
     </Teleport>
 
@@ -453,7 +484,8 @@
 
 <script setup>
 import EnvironmentBadge from '../common/EnvironmentBadge.vue'
-import { computed, ref, inject, onMounted, onBeforeUnmount, watch } from 'vue'
+import UiIcon from '../common/UiIcon.vue'
+import { computed, ref, inject, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -545,6 +577,7 @@ const overviewConn = ref(null)
 const overviewCommand = ref('')
 const memoryConn = ref(null)
 const diagMenu = ref({ visible: false, x: 0, y: 0, conn: null })
+const diagPopup = ref(null)
 const monitorConn = ref(null)
 const pubsubConn = ref(null)
 
@@ -573,6 +606,16 @@ function connColor(conn) {
 
 // 折叠状态
 const sidebarCollapsed = ref(false)
+const compactList = ref(null)
+const disconnecting = ref(new Set())
+function compactName(conn) {
+  const name = conn.name || conn.host || t('sidebar.unnamed')
+  return [conn.group, name, isReadOnlyConn(conn) && t('sidebar.readOnlyBadge')].filter(Boolean).join(' / ')
+}
+watch([sidebarCollapsed, activeConnID], ([collapsed]) => {
+  closeDiagMenu()
+  if (collapsed) compactList.value?.querySelector('.compact-connection.active')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const toastMsg = ref('')
 const toastOk = ref(false)
 let toastTimer = null
@@ -599,18 +642,37 @@ function showCtxMenu(e, conn) {
 function closeCtxMenu() { ctxMenu.value.visible = false }
 
 // 诊断入口：把概览/体检收进同一个按钮，避免连接行按钮过多挤占名字宽度
-function openDiagMenu(e, conn) {
+async function openDiagMenu(e, conn) {
   ctxMenu.value.visible = false
-  const rect = e.currentTarget.getBoundingClientRect()
-  diagMenu.value = { visible: true, x: rect.right + 6, y: rect.top - 4, conn }
+  if (diagMenu.value.visible && diagMenu.value.conn?.id === conn.id) return closeDiagMenu()
+  const trigger = e.currentTarget
+  const rect = trigger.getBoundingClientRect()
+  const list = sidebarCollapsed.value ? compactList.value : null
+  const right = list ? list.getBoundingClientRect().right : rect.right
+  diagMenu.value = { visible: true, x: right + 6, y: rect.top - 4, conn, trigger, scrollTop: list?.scrollTop }
+  await nextTick()
+  const menu = diagPopup.value
+  if (!menu || diagMenu.value.conn?.id !== conn.id) return
+  diagMenu.value.y = Math.max(8, Math.min(rect.top - 4, window.innerHeight - menu.offsetHeight - 8))
+  if (e.detail === 0) menu.querySelector('button')?.focus({ preventScroll: true })
 }
-function closeDiagMenu() { diagMenu.value.visible = false }
-function pickDiag(kind) {
-  const conn = diagMenu.value.conn
+function onCompactScroll(event) {
+  // 键盘聚焦可能先滚动到按钮，点击后才收到同一位置的 scroll 事件。
+  if (diagMenu.value.visible && event.currentTarget.scrollTop !== diagMenu.value.scrollTop) closeDiagMenu()
+}
+function closeDiagMenu() {
   diagMenu.value.visible = false
-  if (!conn) return
+  diagMenu.value.trigger = null
+}
+watch(connectedConnections, list => {
+  if (diagMenu.value.visible && !list.some(conn => conn.id === diagMenu.value.conn?.id)) closeDiagMenu()
+})
+function pickDiag(kind) {
+  const conn = connectedConnections.value.find(item => item.id === diagMenu.value.conn?.id)
+  closeDiagMenu()
+  if (!conn || connectionsStore.isConnecting(conn.id) || disconnecting.value.has(conn.id)) return
   if (kind === 'overview') {
-    openOverview(conn)
+    if (!conn.is_cluster) openOverview(conn)
   } else if (kind === 'monitor') {
     monitorConn.value = conn
   } else if (kind === 'pubsub') {
@@ -637,7 +699,10 @@ watch(() => themeMenu.value.visible, (visible) => {
 let disposeMenuEscape = null
 watch(() => diagMenu.value.visible, (visible) => {
   if (visible) {
-    disposeMenuEscape = registerEscapeHandler(closeDiagMenu)
+    disposeMenuEscape = registerEscapeHandler(() => {
+      if (diagPopup.value?.contains(document.activeElement)) diagMenu.value.trigger?.focus({ preventScroll: true })
+      closeDiagMenu()
+    })
     return
   }
   if (disposeMenuEscape) {
@@ -926,11 +991,17 @@ async function removeConnection(id) {
 
 // 断开连接
 async function disconnectConn(id) {
-  if (await connectionsStore.disconnect(id) === false) return
-  if (activeConnID.value === id) {
-    await workspaceStore.setActiveConn(null, '')
+  if (disconnecting.value.has(id) || !connectionsStore.isConnected(id)) return
+  disconnecting.value.add(id)
+  try {
+    if (await connectionsStore.disconnect(id) === false) return
+    if (activeConnID.value === id) {
+      await workspaceStore.setActiveConn(null, '')
+    }
+    delete workspaceStore.connStates[id]
+  } finally {
+    disconnecting.value.delete(id)
   }
-  delete workspaceStore.connStates[id]
 }
 </script>
 
@@ -946,7 +1017,7 @@ async function disconnectConn(id) {
   color: var(--app-muted);
   display: flex;
   flex-direction: column;
-  height: calc(100vh - (var(--app-shell-gap) * 2));
+  min-height: 0;
   overflow: hidden;
   position: relative;
   transition: width 0.2s ease, min-width 0.2s ease;
@@ -992,44 +1063,89 @@ async function disconnectConn(id) {
   flex-direction: column;
   align-items: center;
   height: 100%;
-  padding: 8px 0 8px;
+  min-height: 0;
+  padding: 5px 0 6px;
 }
 .collapsed-icons {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
+  gap: 4px;
+  padding: 3px 4px;
   width: 100%;
 }
 .collapsed-icons::-webkit-scrollbar { display: none; }
+.compact-connection {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 10px;
+  padding: 4px 0 4px 3px;
+  position: relative;
+  transition: background var(--motion-fast);
+}
+.compact-connection + .compact-connection::before {
+  content: '';
+  position: absolute;
+  inset: -2px 5px auto;
+  border-top: 1px solid var(--ui-rule);
+  opacity: .65;
+}
+.compact-connection:hover { background: var(--ui-hover); }
+.compact-connection.active { background: var(--ui-selected); box-shadow: inset 3px 0 var(--ui-accent); }
+.compact-connection button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ui-secondary);
+}
+.compact-connection button:disabled { opacity: .48; cursor: default; }
+.compact-connection button:focus-visible { outline-offset: -1px; }
+.compact-switch { flex-direction: column; width: 40px; gap: 4px; }
 .collapsed-conn-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   color: white;
-  font-size: 13px;
+  font-size: 17px;
   font-weight: 700;
-  cursor: pointer;
   flex-shrink: 0;
-  transition: opacity var(--motion-base), box-shadow var(--motion-base);
-  opacity: 0.72;
+  transition: box-shadow var(--motion-base);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.06);
   user-select: none;
 }
-.collapsed-conn-icon:hover { opacity: 1; }
-.collapsed-conn-icon-text { font-size: 11px; line-height: 0.95; letter-spacing: -0.2px; }
-.collapsed-conn-icon.active {
-  opacity: 1;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.96), 0 0 0 4px rgba(96, 165, 250, 0.32);
+.compact-switch:enabled:hover .collapsed-conn-icon { box-shadow: 0 0 0 2px var(--ui-accent); }
+.collapsed-conn-icon-text { font-size: 13px; letter-spacing: -.2px; }
+.compact-status { display: flex; align-items: center; justify-content: center; gap: 3px; height: 15px; }
+.compact-actions { display: grid; grid-template-columns: 24px; }
+.compact-actions button { height: 22px; transition: background var(--motion-fast), color var(--motion-fast); }
+.compact-actions button:is(:enabled:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--ui-accent);
+  background: var(--surface-raised);
 }
-.sidebar.theme-dark .collapsed-conn-icon.active {
-  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.98), 0 0 0 4px rgba(96, 165, 250, 0.34);
-}
+.compact-actions .compact-disconnect:is(:enabled:hover, :focus-visible) { color: var(--ui-danger); background: var(--ui-danger-bg); }
+/* 非 macOS 的折叠栏只有 44px，按钮在图标下方分两行，断开单独一行。 */
+html:not(.mac-titlebar) .collapsed-icons { padding-inline: 1px; }
+html:not(.mac-titlebar) .compact-connection { flex-direction: column; padding: 5px 0 2px; }
+html:not(.mac-titlebar) .collapsed-conn-icon { width: 32px; height: 32px; }
+html:not(.mac-titlebar) .compact-status { gap: 1px; }
+html:not(.mac-titlebar) .compact-actions { grid-template-columns: 20px 20px; }
+html:not(.mac-titlebar) .compact-disconnect { grid-column: 1 / -1; }
 .btn-expand-bottom {
   background: transparent;
   color: #64748b;
@@ -1080,14 +1196,26 @@ async function disconnectConn(id) {
 }
 
 /* ===== 展开状态 footer ===== */
+.connections-heading {
+  height: 46px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px 0 16px;
+  color: var(--ui-secondary);
+  font-size: var(--ui-font-caption);
+}
+.connections-heading strong { font-size: var(--ui-font-title); color: var(--app-text); font-weight: 600; }
+.connections-heading .btn-icon { margin-left: auto; color: var(--ui-secondary); }
 .sidebar-footer {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 36px;
-  padding: 4px 12px 2px;
+  min-height: var(--ui-bar-height);
+  padding: 4px 10px;
   box-sizing: border-box;
   background: var(--app-sidebar-bg);
   position: relative;
@@ -1097,7 +1225,7 @@ async function disconnectConn(id) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 2px;
+  top: 0;
   height: 1px;
   background: var(--app-panel-border);
 }
@@ -1113,6 +1241,8 @@ async function disconnectConn(id) {
   gap: 6px;
 }
 .sidebar-link-icon {
+  border: none;
+  background: transparent;
   color: #64748b;
   cursor: pointer;
   display: flex;
@@ -1189,8 +1319,8 @@ async function disconnectConn(id) {
   color: #64748b;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  width: 24px; height: 24px;
-  min-width: 24px; min-height: 24px;
+  width: 28px; height: 28px;
+  min-width: 28px; min-height: 28px;
   font-size: 14px; line-height: 1;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -1206,8 +1336,8 @@ async function disconnectConn(id) {
   box-shadow: none;
 }
 .btn-icon-glyph {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1216,8 +1346,8 @@ async function disconnectConn(id) {
   transition: transform var(--motion-base) ease;
 }
 .btn-icon-glyph svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   display: block;
   flex-shrink: 0;
 }
@@ -1326,14 +1456,14 @@ async function disconnectConn(id) {
 .conn-list {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 0;
+  padding: 0 0 8px;
   user-select: none;
   -webkit-user-select: none;
 }
 .conn-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px;
+  padding: 6px 8px;
   cursor: pointer;
   border-radius: var(--radius-md);
   margin: 2px 8px;
@@ -1433,27 +1563,9 @@ async function disconnectConn(id) {
 .drop-indicator.before { top: -1px; }
 .drop-indicator.after { bottom: -1px; }
 .drop-indicator.after::after { top: -3px; }
-.conn-item.grouped { margin-left: 14px; margin-right: 6px; }
-.conn-item:hover {
-  background: rgba(255, 255, 255, 0.82);
-  border-color: rgba(147, 197, 253, 0.32);
-  box-shadow: 0 10px 18px rgba(191, 219, 254, 0.18);
-}
-.conn-item.active {
-  background: linear-gradient(180deg, rgba(239, 246, 255, 0.96), rgba(219, 234, 254, 0.92));
-  border-color: rgba(96, 165, 250, 0.38);
-  box-shadow: 0 10px 22px rgba(147, 197, 253, 0.22);
-}
-.sidebar.theme-dark .conn-item:hover {
-  background: rgba(30, 41, 59, 0.9);
-  border-color: rgba(71, 85, 105, 0.9);
-  box-shadow: 0 12px 20px rgba(2, 6, 23, 0.24);
-}
-.sidebar.theme-dark .conn-item.active {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.98), rgba(30, 64, 175, 0.14));
-  border-color: rgba(96, 165, 250, 0.34);
-  box-shadow: 0 14px 24px rgba(2, 6, 23, 0.3);
-}
+.conn-item:hover { background: var(--ui-hover); }
+.conn-item.active { background: var(--ui-selected); box-shadow: inset 3px 0 var(--ui-accent); }
+.conn-item.active .conn-name { color: var(--ui-accent); font-weight: 600; }
 .conn-item.connecting::before {
   content: '';
   position: absolute;
@@ -1689,7 +1801,13 @@ async function disconnectConn(id) {
 .btn-confirm-yes:hover { background: #16a34a; color: white; }
 .btn-confirm-no { color: #dc2626; border-color: #dc2626; }
 .btn-confirm-no:hover { background: #dc2626; color: white; }
-.empty-hint { text-align: center; color: #94a3b8; font-size: 12px; padding: 20px; }
+.empty-hint { text-align: center; color: var(--ui-secondary); padding: 22px 12px; }
+.first-connection {
+  display: flex; justify-content: center; gap: 5px; align-items: center;
+  margin: 12px auto; padding: 7px 12px; border-radius: 7px;
+  border: 1px solid var(--ui-rule); color: var(--ui-accent); background: var(--ui-input); cursor: pointer;
+}
+.first-connection:hover { background: var(--ui-selected); }
 .sidebar.theme-dark .empty-hint {
   color: #64748b;
 }
@@ -1725,12 +1843,12 @@ async function disconnectConn(id) {
   align-items: center;
   margin: 2px 6px 4px 14px;
 }
-.group-block { margin: 2px 0; }
+.group-block { margin: 12px 0 2px; }
 .group-header {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 12px;
+  padding: 5px 7px;
   cursor: pointer;
   color: #64748b;
   font-size: 11px;
@@ -1774,31 +1892,21 @@ async function disconnectConn(id) {
   background: rgba(209, 250, 229, 0.8);
   border-color: #34d399;
 }
-.group-arrow { font-size: 9px; flex-shrink: 0; }
-.group-name { flex: 1; }
-.group-count {
-  background: rgba(255, 255, 255, 0.86);
-  color: #64748b;
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 10px;
-  font-weight: 400;
-  box-shadow: inset 0 0 0 1px rgba(226, 232, 240, 0.92);
-}
-.sidebar.theme-dark .group-count {
-  background: rgba(30, 41, 59, 0.94);
-  color: #cbd5e1;
-  box-shadow: inset 0 0 0 1px rgba(51, 65, 85, 0.9);
-}
+.group-arrow { transition: transform var(--motion-fast); }
+.group-arrow.expanded { transform: rotate(90deg); }
+.group-name { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.group-count { color: inherit; font-variant-numeric: tabular-nums; }
 
 /* ===== 右键菜单 ===== */
-.diag-menu {
+.ctx-menu.diag-menu {
   min-width: 168px;
   padding: 5px 0;
 }
 
 .diag-item {
   display: flex;
+  width: 100%;
+  border: 0;
   align-items: center;
   gap: 8px;
 }
@@ -1945,7 +2053,7 @@ async function disconnectConn(id) {
 
 .sidebar-toast {
   position: fixed;
-  top: 18px;
+  top: calc(var(--titlebar-height) + 18px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 5000;

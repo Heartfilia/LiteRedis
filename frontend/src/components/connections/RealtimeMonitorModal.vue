@@ -4,7 +4,7 @@
       <div class="monitor-card dialog-in">
         <header class="monitor-header">
           <div class="monitor-title-wrap">
-            <div class="monitor-title">{{ t('monitor.title') }}</div>
+            <div class="monitor-title"><UiIcon name="monitor" :size="18" />{{ t('monitor.title') }}</div>
             <div class="monitor-subtitle">
               {{ connectionName }} · db={{ currentDB }} · {{ t('monitor.subtitle') }}
             </div>
@@ -132,6 +132,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
+import UiIcon from '../common/UiIcon.vue'
 import { getConnectionOverview, getSlowLog } from '../../api/wails.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'

@@ -8,6 +8,16 @@ export const TYPE_COLORS = {
   stream: { bg: '#e0f7fa', dot: '#00BCD4', text: '#006064', label: 'STREAM' },
 }
 
-export function getTypeColor(type) {
-  return TYPE_COLORS[type?.toLowerCase()] || { bg: '#f5f5f5', dot: '#9e9e9e', text: '#616161', label: type?.toUpperCase() || 'UNKNOWN' }
+const dark = {
+  string: ['#173f37', '#88e3b2'], hash: ['#203e64', '#a1caff'],
+  list: ['#4b341e', '#ffca87'], set: ['#3b2b57', '#dcb5ff'],
+  zset: ['#52283d', '#ffafc5'], stream: ['#134351', '#98e6f4'],
+}
+
+export function getTypeColor(type, theme) {
+  const name = type?.toLowerCase()
+  const base = Object.hasOwn(TYPE_COLORS, name) ? TYPE_COLORS[name] : { bg: '#edf1f6', dot: '#9e9e9e', text: '#52647c', label: type?.toUpperCase() || 'UNKNOWN' }
+  if (theme !== 'dark') return base
+  const [bg, text] = Object.hasOwn(dark, name) ? dark[name] : ['#344155', '#dbe3ef']
+  return { ...base, bg, text }
 }

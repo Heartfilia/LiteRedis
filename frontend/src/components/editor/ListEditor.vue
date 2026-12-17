@@ -109,7 +109,7 @@
         v-else-if="searchResults === null ? (!hasMore && totalItems > 0) : (!searchHasMore && searchResults.length > 0)"
         class="load-more-hint"
       >
-        item:{{ searchResults === null ? totalItems : searchResults.length }}
+        {{ t('keyEditor.itemTotal', { n: searchResults === null ? totalItems : searchResults.length }) }}
       </span>
     </div>
 

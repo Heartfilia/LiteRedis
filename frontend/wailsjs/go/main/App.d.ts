@@ -176,6 +176,8 @@ export function SetStringChecked(arg1:string,arg2:number,arg3:string,arg4:string
 
 export function SetTTL(arg1:string,arg2:string,arg3:number):Promise<config.OperationResult>;
 
+export function SetTitleBarTheme(arg1:string):Promise<void>;
+
 export function StartPubSub(arg1:string,arg2:Array<string>,arg3:Array<string>):Promise<config.OperationResult>;
 
 export function StartUpdate():Promise<main.UpdateResult>;

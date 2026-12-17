@@ -4,10 +4,10 @@
       <div class="overview-card">
         <div class="overview-header">
           <div class="overview-title-wrap">
-            <div class="overview-title">{{ connectionName }}</div>
+            <div class="overview-title"><UiIcon name="console" :size="18" /><span :title="connectionName">{{ connectionName }}</span></div>
             <div class="overview-subtitle">{{ overview ? `${overview.host}:${overview.port}` : '' }}</div>
           </div>
-          <button class="overview-close" @click="closeConsole">✕</button>
+          <button class="overview-close" :aria-label="t('keyEditor.close')" @click="closeConsole">✕</button>
         </div>
 
         <div class="overview-body">
@@ -151,6 +151,7 @@ import { confirmProductionOperation } from '../../utils/productionSafety.js'
 import { isReadOnlyConsoleCommand } from '../../utils/redisCommandName.js'
 import CommandTemplates from './CommandTemplates.vue'
 import { useI18n } from '../../i18n/index.js'
+import UiIcon from '../common/UiIcon.vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'

@@ -3,7 +3,7 @@
     <div class="diag-overlay" :class="'theme-' + theme">
       <div class="diag-card">
         <div class="diag-header">
-          <span class="diag-title">{{ t('diagnostics.title') }}</span>
+          <span class="diag-title"><UiIcon name="monitor" :size="18" />{{ t('diagnostics.title') }}</span>
           <div class="diag-header-actions">
             <button class="diag-btn" :disabled="loading" @click="load">{{ t('diagnostics.refresh') }}</button>
             <button class="diag-btn" :disabled="!diag" @click="copySummary">{{ copied ? t('diagnostics.copied') : t('diagnostics.copy') }}</button>
@@ -73,6 +73,7 @@
 </template>
 
 <script setup>
+import UiIcon from '../common/UiIcon.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'

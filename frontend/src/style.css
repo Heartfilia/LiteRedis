@@ -73,6 +73,20 @@ code,
 /* 系统表面材质：主题类也用于 Teleport 浮层，不依赖 app-layout 继承。 */
 :root {
   --surface-base: #f5f7fa;
+  --ui-code: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  --ui-accent: #175ec7;
+  --ui-accent-solid: #2166d5;
+  --ui-accent-hover: #1654ba;
+  --ui-selected: #d8e8ff;
+  --ui-hover: rgba(61, 99, 148, .08);
+  --ui-secondary: #50617a;
+  --ui-danger: #b12a3a;
+  --ui-danger-bg: #fde9eb;
+  --ui-input: #fff;
+  --ui-rule: #d2dce8;
+  --ui-focus: 0 0 0 3px rgba(59, 130, 246, .15);
+  --ui-scrim: rgba(22, 34, 54, .27);
+  --ui-bar-height: 40px;
   --surface-raised: #ffffff;
   --surface-chrome: #f8fafc;
   --surface-inset: #f1f5f9;
@@ -83,7 +97,18 @@ code,
   --surface-panel-shadow: 0 2px 8px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.03);
   --surface-dialog-shadow: 0 24px 70px rgba(15, 23, 42, 0.2), 0 4px 16px rgba(15, 23, 42, 0.08);
 }
-.theme-dark {
+:root[data-theme='dark'], .theme-dark {
+  --ui-accent: #97c5ff;
+  --ui-accent-solid: #2866cf;
+  --ui-accent-hover: #3471d8;
+  --ui-selected: #263f62;
+  --ui-hover: rgba(165, 194, 234, .10);
+  --ui-secondary: #bbc9dc;
+  --ui-danger: #ffa4aa;
+  --ui-danger-bg: #522637;
+  --ui-input: #141f30;
+  --ui-rule: #40516a;
+  --ui-scrim: rgba(3, 9, 21, .56);
   --surface-base: #172131;
   --surface-raised: #1e293b;
   --surface-chrome: #192334;
@@ -95,6 +120,23 @@ code,
   --surface-panel-shadow: 0 2px 8px rgba(2, 6, 23, 0.12), 0 1px 2px rgba(2, 6, 23, 0.1);
   --surface-dialog-shadow: 0 24px 70px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.16);
 }
+:root[data-theme='green'] {
+  --ui-accent: #256448;
+  --ui-accent-solid: #29734f;
+  --ui-accent-hover: #205e40;
+  --ui-selected: #d5ebcf;
+  --ui-hover: rgba(64, 112, 56, .09);
+  --ui-secondary: #486046;
+  --ui-rule: #c8d9bc;
+  --ui-input: #fcfff9;
+  --surface-base: #f0f5e9;
+  --surface-chrome: #f5f9f0;
+  --surface-divider: #e1ead9;
+  --surface-border: #d2dfc7;
+}
+button, input, select, textarea { font-family: inherit; }
+button:disabled { cursor: not-allowed; }
+:root[data-theme='dark'] { color-scheme: dark; }
 
 /* 键盘焦点：统一描边（鼠标点击不触发，不影响现有 hover 样式） */
 button:focus-visible,
@@ -179,11 +221,11 @@ body.is-panel-resizing * {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #ccc;
+  background: rgba(109, 129, 156, .38);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #aaa;
+  background: rgba(109, 129, 156, .7);
 }
 
 /* ── 多选框：自绘样式，浅色/深色表现一致，避免深色模式下出现白色方块 ── */

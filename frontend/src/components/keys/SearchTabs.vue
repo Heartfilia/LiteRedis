@@ -7,8 +7,8 @@
         :class="['tab', { active: activeSessionId === s.id }]"
         @click="workspaceStore.activeSessionId = s.id"
       >
-        <span class="tab-label">{{ s.pattern }}</span>
-        <button class="tab-close" @click.stop="workspaceStore.closeSession(s.id)">×</button>
+          <span class="tab-label" :title="s.pattern">{{ s.pattern === '*' ? t('keyTree.all') : s.pattern }}</span>
+          <button class="tab-close" :aria-label="t('keyEditor.close')" @click.stop="workspaceStore.closeSession(s.id)">×</button>
       </div>
     </div>
   </div>
@@ -18,8 +18,10 @@
 import { computed } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
+import { useI18n } from '../../i18n/index.js'
 
 const workspaceStore = useWorkspaceStore()
+const { t } = useI18n()
 const settingsStore = useSettingsStore()
 const sessions = computed(() => workspaceStore.searchSessions)
 const activeSessionId = computed(() => workspaceStore.activeSessionId)
@@ -27,69 +29,41 @@ const activeSessionId = computed(() => workspaceStore.activeSessionId)
 
 <style scoped>
 .search-tabs {
-  border-bottom: 1px solid #e0e0e0;
-  background: #f5f5f5;
+  border-bottom: 1px solid var(--app-panel-border);
+  flex-shrink: 0;
 }
 .tabs-bar {
   display: flex;
   overflow-x: auto;
-  gap: 0;
+  gap: 4px;
+  padding: 0 9px;
 }
 .tab {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 12px;
+  gap: 8px;
+  padding: 6px 5px;
   font-size: 12px;
-  color: #555;
+  color: var(--ui-secondary);
   cursor: pointer;
   white-space: nowrap;
-  border-right: 1px solid #e0e0e0;
   border-bottom: 2px solid transparent;
 }
-.tab:hover { background: #ebebeb; }
+.tab:hover { background: var(--ui-hover); }
 .tab.active {
-  background: white;
-  color: #4e9af1;
-  border-bottom-color: #4e9af1;
+  color: var(--ui-accent);
+  border-bottom-color: currentColor;
   font-weight: 500;
 }
 .tab-label { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .tab-close {
   background: transparent;
   border: none;
-  color: #999;
+  color: var(--surface-muted);
   font-size: 14px;
   cursor: pointer;
   padding: 0 2px;
   line-height: 1;
 }
-.tab-close:hover { color: #e53e3e; }
-.search-tabs.theme-dark {
-  border-bottom-color: rgba(51, 65, 85, 0.92);
-  background: rgba(11, 18, 32, 0.995);
-}
-
-.search-tabs.theme-dark .tab {
-  color: #94a3b8;
-  border-right-color: rgba(51, 65, 85, 0.92);
-}
-
-.search-tabs.theme-dark .tab:hover {
-  background: rgba(30, 41, 59, 0.98);
-}
-
-.search-tabs.theme-dark .tab.active {
-  background: rgba(17, 24, 39, 0.995);
-  color: #93c5fd;
-  border-bottom-color: #60a5fa;
-}
-
-.search-tabs.theme-dark .tab-close {
-  color: #64748b;
-}
-
-.search-tabs.theme-dark .tab-close:hover {
-  color: #fca5a5;
-}
+.tab-close:hover { color: var(--ui-danger); background: var(--ui-danger-bg); border-radius: 4px; }
 </style>

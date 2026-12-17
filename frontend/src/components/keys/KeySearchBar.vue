@@ -5,6 +5,8 @@
         <input
           v-model="pattern"
           type="text"
+          :aria-label="t('keyTree.searchBtn')"
+          spellcheck="false"
           :placeholder="clusterExactOnly ? t('keyTree.clusterSearchPlaceholder') : t('keyTree.searchPlaceholder')"
           @keydown.enter="onEnter"
           @keydown.down.prevent="onArrowDown"
@@ -342,7 +344,7 @@ async function doSearch() {
 }
 .search-input-row {
   display: flex;
-  gap: 2px;
+  gap: 6px;
   position: relative;
   align-items: center;
   min-width: 0;
@@ -354,24 +356,15 @@ async function doSearch() {
   min-width: 0;
   min-height: 30px;
   height: 30px;
-  border: 1px solid rgba(203, 213, 225, 0.95);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--ui-rule);
+  border-radius: var(--radius-md);
+  background: var(--ui-input);
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 8px 16px rgba(148, 163, 184, 0.07);
-  transition: border-color var(--motion-base) ease, box-shadow var(--motion-base) ease, transform var(--motion-base) ease;
-}
-.key-search-bar.theme-dark .search-input-shell {
-  border-color: rgba(51, 65, 85, 0.96);
-  background: rgba(15, 23, 42, 0.98);
-  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.04);
+  transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
 .key-search-bar.theme-dark .search-input-shell input {
   color: #e2e8f0;
   caret-color: #93c5fd;
-}
-.key-search-bar.theme-dark .search-input-shell input::placeholder {
-  color: #64748b;
 }
 .search-input-shell input {
   flex: 1;
@@ -387,12 +380,11 @@ async function doSearch() {
   background: transparent;
 }
 .search-input-shell input::placeholder {
-  color: #94a3b8;
+  color: var(--surface-muted);
 }
 .search-input-shell:focus-within {
-  border-color: #60a5fa;
-  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.12), 0 10px 20px rgba(191, 219, 254, 0.22);
-  transform: translateY(-1px);
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus);
 }
 .btn-search {
   display: inline-flex;

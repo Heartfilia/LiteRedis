@@ -4,7 +4,7 @@
       <div class="ps-card">
         <div class="ps-header">
           <div class="ps-title-wrap">
-            <span class="ps-title">{{ t('pubsub.title') }}</span>
+            <span class="ps-title"><UiIcon name="pubsub" :size="18" />{{ t('pubsub.title') }}</span>
             <span class="ps-conn">{{ connectionName }}</span>
             <span class="ps-pill" :class="running ? 'on' : 'off'">
               {{ running ? t('pubsub.running') : t('pubsub.stopped') }}
@@ -55,7 +55,7 @@
         <div v-if="error" class="ps-error">{{ error }}</div>
 
         <div class="ps-list">
-          <div v-if="!messages.length" class="ps-empty">{{ t('pubsub.empty') }}</div>
+          <div v-if="!messages.length" class="ps-empty"><UiIcon name="pubsub" :size="32" />{{ t('pubsub.empty') }}</div>
           <div v-for="msg in messages" :key="msg.id" class="ps-row">
             <span class="ps-time">{{ msg.time }}</span>
             <span class="ps-channel" :title="msg.channel">{{ msg.channel }}</span>
@@ -78,6 +78,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { EventsOn, EventsOff } from '../../../wailsjs/runtime/runtime.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
+import UiIcon from '../common/UiIcon.vue'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { confirmDiscardEdits, registerEditorGuard } from '../../utils/editSafety.js'

@@ -4,7 +4,7 @@
     <div v-if="props.keyValue?.truncated" class="truncated-hint">⚠️ {{ t('keyEditor.stringTruncated') }}</div>
     <div v-if="readOnlyPreview && !props.keyValue?.truncated" class="truncated-hint">{{ t('reliability.previewReadOnly') }}</div>
     <JsonViewer v-if="treeMode" :data="treeData" />
-    <textarea v-else v-model="localVal" rows="10" :disabled="saving" :readonly="readOnlyPreview || readOnlyConnection" />
+    <textarea v-else v-model="localVal" rows="10" spellcheck="false" autocorrect="off" autocapitalize="off" :aria-label="t('keyEditor.value')" :disabled="saving" :readonly="readOnlyPreview || readOnlyConnection" />
     <StringRangePreview v-if="props.keyValue?.truncated" :key-name="props.keyValue.key" />
     <ConflictComparison v-if="comparisonSnapshot" :snapshot="comparisonSnapshot" @close="comparisonSnapshot = null" />
     <div class="editor-actions">
@@ -14,16 +14,18 @@
         :class="{ active: formatApplied }"
         :disabled="saving || readOnlyPreview || (!formatApplied && !localVal.trim())"
         @click="toggleJson"
-      >{{ formatApplied ? t('keyEditor.jsonRestore') : t('keyEditor.jsonFormat') }}</button>
+      ><UiIcon name="format" :size="14" />{{ formatApplied ? t('keyEditor.jsonRestore') : t('keyEditor.jsonFormat') }}</button>
       <button
         class="btn-action btn-json"
         :class="{ active: treeMode }"
         :disabled="saving || readOnlyPreview || !localVal.trim()"
         @click="toggleTreeView"
       >
+        <UiIcon :name="treeMode ? 'format' : 'tree'" :size="14" />
         {{ treeMode ? t('keyEditor.jsonTextView') : t('keyEditor.jsonTreeView') }}
       </button>
-      <button class="btn-action" :class="{ copied }" :disabled="readOnlyPreview" @click="copyValue">{{ copied ? '✓ ' + t('keyEditor.copied') : t('keyEditor.copy') }}</button>
+      <div class="editor-status"><span v-if="isDirty && !readOnlyPreview">{{ t('keyEditor.unsaved') }}</span></div>
+      <button class="btn-action" :class="{ copied }" :disabled="readOnlyPreview" @click="copyValue"><UiIcon v-if="!copied" name="copy" :size="14" />{{ copied ? '✓ ' + t('keyEditor.copied') : t('keyEditor.copy') }}</button>
       <DraftComparison v-if="isDirty && !readOnlyPreview && !saving" class="btn-action" :title="keyValue.key" :original="originalVal" :draft="localVal" />
       <button
         :class="[isDirty ? 'btn-primary' : 'btn-action', { 'success-flash': saveFlashing, 'error-flash': errorFlashing }]"
@@ -58,6 +60,7 @@ import { formatJsonLossless, parseJsonLossless } from '../../utils/losslessJson.
 import { registerEditorGuard, editResultMessage } from '../../utils/editSafety.js'
 import FloatingMessage from '../common/FloatingMessage.vue'
 import JsonViewer from '../common/JsonViewer.vue'
+import UiIcon from '../common/UiIcon.vue'
 import ConflictComparison from './ConflictComparison.vue'
 import DraftComparison from './DraftComparison.vue'
 import StringRangePreview from './StringRangePreview.vue'
@@ -336,6 +339,24 @@ textarea:focus { border-color: rgba(96, 165, 250, 0.92); box-shadow: 0 0 0 3px r
   flex-shrink: 0;
   background: linear-gradient(180deg, rgba(248, 250, 252, 0.96), rgba(241, 245, 249, 0.98));
 }
+.editor-status { margin-right: auto; color: var(--ui-secondary); font-size: var(--ui-font-caption); }
+.editor-status span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px; border-radius: 50%; background: #d99024; }
+.string-editor .editor-actions button { min-height: 28px; gap: 5px; padding: 0 10px; font-size: var(--ui-font-body); font-weight: 500; }
+.string-editor .editor-actions .btn-action:not(.success-flash, .error-flash, .copied, .active) {
+  background: transparent; border-color: transparent; color: var(--ui-secondary);
+}
+.string-editor .editor-actions .btn-action:not(.success-flash, .error-flash, .copied, .active):enabled:hover { background: var(--ui-hover); color: var(--ui-accent); }
+.string-editor .editor-actions .btn-primary:enabled:not(.success-flash,.error-flash) { color: white; background: var(--ui-accent-solid); border-color: transparent; }
+.string-editor .editor-actions .btn-primary:enabled:not(.success-flash,.error-flash):hover { background: var(--ui-accent-hover); color: white; }
+.string-editor > textarea[rows] {
+  font: var(--ui-font-title)/1.7 var(--ui-code);
+  tab-size: 2;
+  padding: 12px 14px;
+  border-color: var(--surface-border);
+  background: var(--ui-input);
+  color: var(--surface-text);
+}
+.string-editor > textarea[rows]:focus { border-color: var(--ui-accent); box-shadow: var(--ui-focus); }
 .string-editor.theme-dark .editor-actions {
   border-top-color: rgba(51, 65, 85, 0.92);
   background: linear-gradient(180deg, rgba(17, 24, 39, 0.995), rgba(8, 15, 29, 1));

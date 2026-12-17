@@ -4,12 +4,12 @@
 .list-editor,
 .stream-editor,
 .string-editor {
-  --editor-toolbar-gap: 4px;
-  --editor-toolbar-padding: 2px 0 4px;
+  --editor-toolbar-gap: 8px;
+  --editor-toolbar-padding: 0 0 4px;
   --editor-chip-height: 24px;
-  --editor-control-height: 28px;
+  --editor-control-height: 30px;
   --editor-input-height: 30px;
-  --editor-footer-height: 34px;
+  --editor-footer-height: var(--ui-bar-height);
   --editor-btn-radius: 6px;
   --editor-surface-border: rgba(226, 232, 240, 0.92);
   --editor-strong-border: rgba(203, 213, 225, 0.96);
@@ -470,3 +470,118 @@
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* Shared toolbar and row actions. Keep the buttons mounted, including for
+   keyboard access, and don't change measured row heights on hover. */
+.editor-body .toolbar .search-bar:not(.search-bar-invalid, .search-bar-filter-active) {
+  min-width: 0;
+  padding: 0 3px;
+  background: var(--ui-input);
+  border-color: var(--ui-rule);
+  box-shadow: none;
+}
+.editor-body .toolbar .search-bar:focus-within:not(.search-bar-invalid, .search-bar-filter-active) {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-focus);
+}
+.editor-body .toolbar .search-bar .search-input {
+  background: transparent;
+  border: none;
+  color: var(--surface-text);
+  min-width: 70px;
+  width: 168px;
+}
+.editor-body .toolbar .search-bar .search-input::placeholder { color: var(--surface-muted); }
+.editor-body .toolbar .search-bar .icon-search-btn {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--ui-secondary);
+  padding: 0;
+  min-width: 26px;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+}
+.editor-body .toolbar .search-bar .icon-search-btn svg { height: 16px; width: 16px; }
+.editor-body .toolbar .search-bar .icon-search-btn:hover:enabled { background: var(--ui-hover); color: var(--ui-accent); }
+.editor-body .toolbar .search-bar .fuzzy-check {
+  position: relative;
+  color: var(--ui-secondary);
+  background: var(--surface-inset);
+  border-color: transparent;
+  border-radius: 5px;
+  box-shadow: none;
+  margin: 0;
+}
+.editor-body .toolbar .search-bar .fuzzy-check.disabled { opacity: .8; color: var(--ui-secondary); }
+.editor-body .toolbar .search-bar .fuzzy-check.active { background: var(--ui-selected); color: var(--ui-accent); }
+.editor-body .toolbar .search-bar .fuzzy-check:focus-within { outline: 2px solid var(--ui-accent); }
+.editor-body .toolbar .search-bar .fuzzy-check input { position: absolute; opacity: 0; }
+.editor-body .toolbar .search-bar .fuzzy-indicator { background: currentColor; }
+.key-editor .editor-body .toolbar .btn-add:not(.success-flash) {
+  background: var(--ui-accent-solid);
+  border: none;
+  border-radius: 7px;
+  color: white;
+  font: 500 19px/1 system-ui, sans-serif;
+  box-shadow: none;
+}
+.key-editor .editor-body .toolbar .btn-add:hover:not(.success-flash) { background: var(--ui-accent-hover); }
+.editor-body .toolbar .count { color: var(--ui-secondary); font-weight: 500; background: none; padding: 0 2px; font-variant-numeric: tabular-nums; }
+.editor-body .toolbar .btn-calc { margin-left: 0; }
+.editor-body .add-row { background: var(--surface-chrome); border-color: var(--surface-border); box-shadow: none; }
+.key-editor .editor-body table:is(.hash-table, .zset-table) thead th,
+.key-editor .editor-body :is(.list-editor, .set-editor) :is(.list-header, .set-header) {
+  background: var(--surface-inset);
+  color: var(--ui-secondary);
+  border-color: var(--surface-border);
+  font-size: var(--ui-font-caption);
+  letter-spacing: .04em;
+  line-height: 17px;
+}
+.editor-body .sortable-col:hover { color: var(--ui-accent); }
+.editor-body .sortable-col .sort-icon:not(.asc, .desc) { color: var(--surface-muted); }
+.editor-body :is(.hash-table, .zset-table) th:first-child { border-top-left-radius: 7px; }
+.editor-body :is(.hash-table, .zset-table) th:last-child { border-top-right-radius: 7px; }
+.editor-body :is(.hash-table, .zset-table) .col-resizer:not(:hover) { border: none; background: linear-gradient(to right, transparent 3px, var(--ui-rule) 3px 4px, transparent 4px); }
+.key-editor .editor-body :is(.hash-table, .zset-table) [data-vrow] td,
+.key-editor .editor-body :is(.list-wrap, .set-wrap, .stream-wrap) [data-vrow] { border-color: var(--surface-divider); }
+.editor-body .hash-table [data-vrow] .value-cell { background: transparent; }
+.editor-body :is(.hash-table, .zset-table, .list-wrap, .set-wrap, .stream-wrap) [data-vrow]:is(:hover, :focus-within) { background: var(--ui-hover); }
+.editor-body [data-vrow] :is(.val-preview, .field-val, .entry-id, .score-text) {
+  font-family: var(--ui-code);
+  font-size: var(--ui-font-body);
+  line-height: 1.55;
+  color: var(--surface-text);
+}
+.editor-body .hash-table [data-vrow] .field-cell { color: var(--ui-accent); font-weight: 500; font-size: var(--ui-font-body); }
+.key-editor .editor-body [data-vrow] :is(.idx-badge, .num-cell, .num-badge, .entry-num) {
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  color: var(--surface-muted);
+  font-weight: 500;
+}
+.editor-body [data-vrow] :is(.action-btns, .item-actions) { gap: 2px; }
+.editor-body [data-vrow] :is(.btn-tiny, .btn-entry-copy):not(.copied, .danger-confirm, .btn-confirm-yes, .btn-confirm-no) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ui-secondary);
+  font-weight: 500;
+  padding: 0 6px;
+  transform: none;
+  box-shadow: none;
+  border-radius: 5px;
+}
+.editor-body [data-vrow] :is(.btn-tiny, .btn-entry-copy):not(.copied, .btn-confirm-yes, .btn-confirm-no, .danger):is(:hover, :focus-visible):enabled {
+  background: var(--ui-selected); color: var(--ui-accent);
+}
+.editor-body [data-vrow]:is(:hover, :focus-within) .btn-tiny.danger:not(.danger-confirm) { color: var(--ui-danger); }
+.editor-body [data-vrow] .btn-tiny.danger:not(.danger-confirm):is(:hover, :focus-visible) { background: var(--ui-danger-bg); }
+.key-editor .editor-body > [class] > :is(.load-more, .editor-actions) {
+  background: var(--surface-chrome);
+  border-top-color: var(--app-panel-border);
+  min-height: var(--ui-bar-height);
+  padding-block: 5px;
+}
+.key-editor .editor-body .load-more-hint { color: var(--surface-muted); font-variant-numeric: tabular-nums; }

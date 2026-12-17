@@ -1,7 +1,9 @@
 <template>
   <div class="key-tree" :class="`theme-${settingsStore.themeMode || 'light'}`">
-    <div v-if="!activeConnID" class="empty-state">
-      {{ t('keyTree.selectConn') }}
+    <div v-if="!activeConnID" class="empty-state browser-empty">
+      <UiIcon name="tree" :size="29" />
+      <strong>{{ t('keyTree.browser') }}</strong>
+      <span>{{ t('keyTree.waiting') }}</span>
     </div>
     <template v-else>
       <KeySearchBar />
@@ -164,8 +166,8 @@
         <div class="db-bar-side db-bar-left">
           <div class="db-bar-left-inner" :class="{ 'cluster-align': activeConn?.is_cluster }">
             <template v-if="!activeConn?.is_cluster">
-              <select :value="currentDB" @change="switchDB($event.target.value)" class="db-select">
-                <option v-for="i in dbCount" :key="i-1" :value="i-1">{{ i-1 }}</option>
+              <select :value="currentDB" @change="switchDB($event.target.value)" class="db-select" :aria-label="t('sidebar.currentDb')" :title="`DB ${currentDB}`">
+                <option v-for="i in dbCount" :key="i-1" :value="i-1">DB {{ i-1 }}</option>
               </select>
             </template>
             <button
@@ -236,7 +238,7 @@
           </button>
         </div>
         <div class="db-bar-side db-bar-right">
-          <span class="key-count">key:{{ totalKeys }}</span>
+          <span class="key-count" :title="t('keyTree.totalKeys', { count: totalKeys })">{{ totalKeys }} {{ workspaceStore.totalKeys === 1 ? 'Key' : 'Keys' }}</span>
         </div>
       </div>
     </template>
@@ -337,6 +339,7 @@ import { useI18n } from '../../i18n/index.js'
 import KeySearchBar from './KeySearchBar.vue'
 import SearchTabs from './SearchTabs.vue'
 import KeyTreeRow from './KeyTreeRow.vue'
+import UiIcon from '../common/UiIcon.vue'
 import TTLEditor from '../common/TTLEditor.vue'
 import { findKeyAncestors, flattenVisibleRows } from '../../utils/keyTree.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
@@ -351,7 +354,7 @@ const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
 const activeConnID = computed(() => workspaceStore.activeConnID)
 const currentDB = computed(() => workspaceStore.currentDB)
-const totalKeys = computed(() => workspaceStore.totalKeys)
+const totalKeys = computed(() => Number.isFinite(workspaceStore.totalKeys) ? workspaceStore.totalKeys.toLocaleString(lang.value) : '—')
 const keyDisplayMode = computed(() => settingsStore.keyDisplayMode || 'tree')
 const displaySessions = computed(() => workspaceStore.filteredSessions)
 const session = computed(() => displaySessions.value.find(item => item.id === workspaceStore.activeSessionId))
@@ -948,6 +951,10 @@ function collapseVisibleTree() {
 .key-tree.theme-dark .empty-state {
   color: #94a3b8;
 }
+.browser-empty { gap: 8px; line-height: 1.55; padding: 24px; }
+.browser-empty strong { color: var(--ui-secondary); font-size: 14px; }
+.browser-empty span { font-size: var(--ui-font-body); }
+.browser-empty .ui-icon { margin-bottom: 4px; opacity: .7; }
 .cluster-empty-state {
   gap: 10px;
   margin: 12px;
@@ -1130,20 +1137,13 @@ function collapseVisibleTree() {
 .db-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  height: 34px;
-  padding: 3px 12px;
-  border-top: 1px solid rgba(226, 232, 240, 0.95);
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.95), rgba(241, 245, 249, 0.95));
+  gap: 5px;
+  min-height: var(--ui-bar-height);
+  padding: 0 9px;
+  border-top: 1px solid var(--app-panel-border);
+  background: var(--surface-chrome);
   flex-shrink: 0;
   box-sizing: border-box;
-  backdrop-filter: blur(8px);
-}
-.key-tree.theme-dark .db-bar {
-  border-top-color: rgba(51, 65, 85, 0.94);
-  background: linear-gradient(180deg, rgba(17, 24, 39, 0.98), rgba(11, 18, 32, 0.995));
-  backdrop-filter: none;
 }
 .db-bar-side {
   display: flex;
@@ -1158,7 +1158,7 @@ function collapseVisibleTree() {
 .db-bar-left-inner {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1181,18 +1181,19 @@ function collapseVisibleTree() {
   flex: 0 0 auto;
 }
 .db-bar.bar-narrow .db-bar-center {
-  margin-left: -6px;
+  margin-left: -3px;
 }
 .db-bar.bar-narrow .db-bar-right {
   flex: 1 1 auto;
 }
 .db-select {
-  width: 46px;
-  min-width: 46px;
-  min-height: 24px;
-  padding: 0 6px;
-  border: 1px solid rgba(203, 213, 225, 0.96);
-  border-radius: 10px;
+  width: 70px;
+  min-width: 70px;
+  height: 26px;
+  padding: 0 3px;
+  border: 1px solid var(--ui-rule);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   outline: none;
   background: rgba(255, 255, 255, 0.96);
@@ -1217,8 +1218,8 @@ function collapseVisibleTree() {
   flex-shrink: 0;
 }
 .tree-bulk-btn {
-  width: 18px;
-  height: 18px;
+  width: 23px;
+  height: 25px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1226,15 +1227,14 @@ function collapseVisibleTree() {
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: #94a3b8;
+  color: var(--ui-secondary);
   cursor: pointer;
   flex-shrink: 0;
   transition: background var(--motion-base) ease, color var(--motion-base) ease, opacity var(--motion-base) ease;
-  opacity: 0.78;
 }
 .tree-bulk-btn svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   display: block;
 }
 .tree-bulk-btn:hover {
@@ -1276,9 +1276,9 @@ function collapseVisibleTree() {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px 8px 6px;
-  border-bottom: 1px dashed rgba(203, 213, 225, 0.9);
-  margin-bottom: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--surface-border);
+  min-height: 36px;
 }
 /* 只让内容区滚动，右上角的收起按钮始终留在原位 */
 .shortcut-body {
@@ -1408,13 +1408,9 @@ function collapseVisibleTree() {
   min-height: 0;
 }
 /* 当前正在查看的 key 在列表里高亮 */
-.shortcut-row.active {
-  background: rgba(219, 234, 254, 0.78);
-  color: #1d4ed8;
-}
-.key-tree.theme-dark .shortcut-row.active {
-  background: rgba(30, 64, 175, 0.34);
-  color: #dbeafe;
+.key-tree .shortcut-row.active {
+  background: var(--ui-selected);
+  color: var(--ui-accent);
 }
 .shortcut-title {
   font-size: 10px;
@@ -1435,11 +1431,11 @@ function collapseVisibleTree() {
   color: #334155;
   min-width: 0;
 }
-.shortcut-row:hover { background: rgba(239, 246, 255, 0.9); }
+.shortcut-row:hover { background: var(--ui-hover); }
 .shortcut-star {
   flex: 0 0 12px;
-  font-size: 11px;
-  color: #cbd5e1;
+  font-size: 14px;
+  color: var(--surface-muted);
   line-height: 1;
 }
 .shortcut-star.active { color: #f59e0b; }
@@ -1450,8 +1446,7 @@ function collapseVisibleTree() {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .key-tree.theme-dark .shortcut-block { border-bottom-color: rgba(51, 65, 85, 0.9); }
-.key-tree.theme-dark .shortcut-row { color: #cbd5e1; }
-.key-tree.theme-dark .shortcut-row:hover { background: rgba(30, 41, 59, 0.9); }
+.key-tree.theme-dark .shortcut-row:not(.active) { color: var(--ui-secondary); }
 .batch-info { flex: 1; min-width: 0; font-weight: 600; }
 .batch-readonly { font-size: 12px; }
 .more-menu-backdrop {
@@ -1632,6 +1627,9 @@ function collapseVisibleTree() {
 }
 .key-tree.theme-dark .batch-btn.ghost { color: #94a3b8; border-color: rgba(71, 85, 105, 0.9); }
 .key-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: #64748b;
   font-weight: 500;

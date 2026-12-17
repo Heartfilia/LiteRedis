@@ -1,0 +1,176 @@
+/* Teleported panels live outside .app-layout. Match the same surfaces in
+   light, dark and eye-care modes without changing each dialog's stacking. */
+:root[data-theme] body > :is(.cm-backdrop, .settings-backdrop, .overview-backdrop, .monitor-backdrop, .doctor-backdrop,
+  .ps-overlay, .diag-overlay, .guide-overlay, .wn-overlay, .cmdk-overlay, .expand-overlay,
+  .compare-mask, .draft-mask, .conflict-overlay, .welcome-overlay) {
+  background: var(--ui-scrim);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+:root[data-theme] body > [class] > :is(.cm-card, .overview-card, .monitor-card, .doctor-card, .ps-card, .diag-card,
+  .guide-card, .wn-card, .cmdk-card, .expand-modal, .welcome-card, .conflict-dialog) {
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+  box-shadow: var(--surface-dialog-shadow);
+  background: var(--surface-raised);
+  color: var(--surface-text);
+  backdrop-filter: none;
+}
+:root[data-theme] body > [class] :is(.cm-header, .settings-header, .doctor-header, .monitor-header, .overview-header,
+  .diag-header, .ps-header, .guide-header, .wn-header, .expand-header) {
+  padding: 13px 18px;
+  min-height: 56px;
+  gap: 12px;
+  align-items: center;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--surface-border);
+  flex-shrink: 0;
+}
+body > [class] :is(.settings-title-trigger, .cm-title, .ps-title, .monitor-title, .doctor-title, .overview-title, .diag-title) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--surface-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+:is(.cm-header, .settings-header, .diag-header, .ps-header, .monitor-header, .doctor-header, .overview-header) .ui-icon { color: var(--ui-accent); }
+:is(.doctor-title-wrap, .monitor-title-wrap, .overview-title-wrap) { min-width: 0; }
+body > [class] :is(.doctor-subtitle, .monitor-subtitle, .overview-subtitle, .overview-title span) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+body > [class] :is(.doctor-subtitle, .monitor-subtitle, .overview-subtitle) {
+  padding-left: 27px;
+  color: var(--surface-muted);
+  font-size: 12px;
+}
+:root[data-theme] body > [class] :is(.cm-header .btn-close, .settings-header .btn-close, .ps-close, .monitor-close, .doctor-close,
+  .overview-close, .diag-close, .guide-close, .wn-close, .expand-header .btn-close-modal) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-secondary);
+  box-shadow: none;
+  font-size: 14px;
+}
+:root[data-theme] body > [class] :is(.cm-header .btn-close, .settings-header .btn-close, .ps-close, .monitor-close, .doctor-close,
+  .overview-close, .diag-close, .guide-close, .wn-close, .expand-header .btn-close-modal):hover:enabled {
+  background: var(--ui-hover); color: var(--surface-text); transform: none;
+}
+:root[data-theme] body > [class] :is(.doctor-footer, .monitor-footer, .ps-footer, .settings-footer, .wn-footer, .guide-footer, .cmdk-footer) {
+  background: var(--surface-chrome);
+  border-top-color: var(--surface-border);
+  padding: 11px 18px;
+}
+body > [class] :is(.doctor-run:not(.doctor-stop), .cm-header-actions .btn-new:not(.btn-mode),
+  .ps-form .ps-btn.primary, .settings-footer .btn-save, .form-actions .btn-primary, .ssh-form-actions .ssh-save):enabled:not(.success-flash, .error-flash) {
+  background: var(--ui-accent-solid);
+  border-color: transparent;
+  color: white;
+  box-shadow: none;
+  border-radius: 7px;
+}
+body > [class] :is(.doctor-run:not(.doctor-stop), .cm-header-actions .btn-new:not(.btn-mode),
+  .ps-form .ps-btn.primary, .settings-footer .btn-save, .form-actions .btn-primary, .ssh-form-actions .ssh-save):enabled:not(.success-flash, .error-flash):hover {
+  background: var(--ui-accent-hover);
+}
+
+/* Connection and SSH management form one split view, with a fixed footer. */
+.cm-backdrop .cm-card .cm-header-actions .btn-new { min-height: 30px; border-radius: 7px; }
+.cm-backdrop .cm-card .btn-mode:not(.btn-back-redis) { background: var(--surface-inset); color: var(--ui-secondary); border: 1px solid var(--surface-border); }
+.cm-backdrop .cm-card .btn-mode:not(.btn-back-redis):hover:enabled { background: var(--ui-selected); color: var(--ui-accent); }
+.cm-backdrop .cm-card .cm-body .cm-sidebar {
+  background: var(--surface-chrome);
+  border-color: var(--surface-border);
+  box-shadow: none;
+  width: 244px;
+}
+.cm-card .cm-sidebar .cm-group-label, .cm-card .cm-sidebar .cm-empty { color: var(--surface-muted); font-size: 12px; }
+.cm-card .cm-sidebar .conn-info { display: grid; gap: 3px; }
+.cm-card .cm-sidebar .conn-info .conn-host { color: var(--surface-muted); font: 11px/1.4 var(--ui-code); }
+.cm-card .cm-sidebar .cm-conn-item.selected:not(.dragging) { background: var(--ui-selected); border-color: transparent; box-shadow: none; }
+.cm-card .cm-sidebar .cm-conn-item.selected .conn-name { color: var(--ui-accent); font-weight: 600; }
+.cm-backdrop .cm-card .cm-body .cm-form-area { padding: 0; background: var(--surface-raised); }
+.cm-backdrop .cm-card .cm-form-area :is(.connection-form, .ssh-profile-form) {
+  width: 100%; max-width: none; border: 0; border-radius: 0;
+  background: var(--surface-raised); box-shadow: none;
+}
+.cm-card .cm-form-area :is(.form-scroll, .ssh-form-scroll) { padding: 18px 22px; }
+.cm-card .cm-form-area h3 { border: 0; padding: 0; margin: 0 0 15px; font-size: 15px; }
+.cm-card .cm-form-area .form-scroll .form-group label, .cm-card .cm-form-area .ssh-form-scroll label {
+  font-size: 12px; color: var(--ui-secondary); line-height: 1.5;
+}
+.cm-card .cm-form-area :is(.field-hint:not(.field-hint-warning), .ssh-hint, .icon-preview-subtitle) {
+  color: var(--surface-muted); font-size: 11.5px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.cm-card .cm-form-area :is(.form-actions, .form-messages, .ssh-form-actions) { background: var(--surface-chrome); border-top-color: var(--surface-border); }
+.cm-card .cm-form-area :is(.form-actions, .ssh-form-actions) { padding: 11px 22px; }
+.cm-card .cm-form-area .form-messages:empty { display: none; }
+.cm-card .cm-form-area .form-messages { max-height: 18vh; overflow: auto; overflow-wrap: anywhere; }
+body :is(.cm-card .cm-form-area, .ps-card .ps-form, .ps-card .ps-publish, .doctor-card .doctor-toolbar, .monitor-card .monitor-tools)
+  :is(input:not([type=checkbox], [type=color]), select, textarea) {
+  border: 1px solid var(--ui-rule);
+  border-radius: 7px;
+  color: var(--surface-text);
+  background-color: var(--ui-input);
+  min-height: 32px;
+  min-width: 0;
+}
+body :is(.cm-card .cm-form-area, .ps-card .ps-form, .ps-card .ps-publish, .doctor-card .doctor-toolbar, .monitor-card .monitor-tools)
+  :is(input:not([type=checkbox], [type=color]), select, textarea):focus {
+  border-color: var(--ui-accent); box-shadow: var(--ui-focus);
+}
+.cm-card .form-group input::placeholder, .ps-card input::placeholder { color: var(--surface-muted); }
+.cm-card .connection-options .toggle-row { background: var(--surface-chrome); border: 1px solid var(--surface-border); }
+
+/* Metrics are comparable values, with one shared boundary per group. */
+:is(.overview-card, .monitor-card, .doctor-card) :is(.metrics-grid, .monitor-grid, .doctor-metrics) {
+  border-radius: 10px; border: 1px solid var(--surface-border); overflow: hidden;
+  gap: 1px; background: var(--surface-border); flex-shrink: 0;
+}
+.doctor-card .doctor-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.doctor-card .doctor-metric-share { grid-column: span 2; }
+body :is(.overview-card, .monitor-card, .doctor-card) :is(.metrics-grid, .monitor-grid, .doctor-metrics) :is(.metric-card, .doctor-metric) {
+  border-radius: 0; border: 0; box-shadow: none; padding: 12px 15px;
+}
+body :is(.overview-card, .monitor-card, .doctor-card) :is(.metrics-grid, .monitor-grid, .doctor-metrics) :is(.metric-card, .doctor-metric:not(.warn)) {
+  background: var(--surface-chrome);
+}
+.doctor-card .doctor-metrics .doctor-metric.warn { background: #fff5db; }
+.theme-dark .doctor-card .doctor-metrics .doctor-metric.warn { background: #422f20; }
+body :is(.overview-card, .monitor-card, .doctor-card) :is(.metric-card, .memory-card, .doctor-metric) .metric-label {
+  font-size: 12px; color: var(--ui-secondary); font-weight: 500;
+}
+body :is(.overview-card, .monitor-card, .doctor-card) :is(.metric-card, .doctor-metric) .metric-value {
+  color: var(--surface-text); font-variant-numeric: tabular-nums; font-weight: 600; overflow-wrap: anywhere;
+}
+.overview-card .overview-body .console-panel { border: none; border-radius: 0; box-shadow: none; background: transparent; padding: 0; }
+.overview-card .console-panel .console-output { min-height: min(40vh, 360px); border-radius: 10px; }
+.overview-card .console-templates { padding: 4px 0; color: var(--ui-accent); }
+.overview-card .overview-body { gap: 12px; }
+.monitor-card .monitor-tabs { padding: 9px 18px; border: none; }
+.monitor-card .monitor-body { padding-top: 5px; }
+.monitor-card .monitor-tabs .monitor-tab.active { color: var(--ui-accent); background: var(--ui-selected); border-color: transparent; }
+.monitor-card .monitor-body .memory-card { background: var(--surface-chrome); border-color: var(--surface-border); border-radius: 10px; }
+.ps-card .ps-form, .ps-card .ps-publish { border-bottom-color: var(--surface-divider); }
+.ps-card .ps-publish-status:empty { display: none; }
+.ps-card .ps-form .ps-btn, .ps-card .ps-publish .ps-btn { height: 32px; }
+.ps-card .ps-pill.off { background: var(--surface-inset); color: var(--ui-secondary); border-color: var(--surface-border); }
+.ps-card .ps-list .ps-empty { flex-direction: column; gap: 14px; color: var(--surface-muted); }
+.ps-card .ps-footer .ps-hint { color: var(--surface-muted); }
+.cmdk-overlay .cmdk-card .cmdk-item.active:not(.disabled) { background: var(--ui-selected); }
+.cmdk-card .cmdk-item.active:not(.disabled) .cmdk-item-label { color: var(--ui-accent); }
+body :is(.theme-menu, .ctx-menu, .more-menu, .json-menu, .create-key-popover, .history-dropdown, .ttl-popover) {
+  border-color: var(--surface-border); border-radius: 10px; box-shadow: var(--shadow-md);
+}

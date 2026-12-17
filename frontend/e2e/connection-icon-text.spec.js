@@ -87,3 +87,45 @@ test('collapsed sidebar keeps the custom icon lines', async ({ page }) => {
   await expect(custom.locator('.icon-lines > span').nth(0)).toHaveText('AB')
   await expect(custom.locator('.icon-lines > span').nth(1)).toHaveText('12')
 })
+
+test('collapsed shortcuts act on a background connection without switching the workspace', async ({ page }) => {
+  await installWailsMock(page, { connections: CONNECTIONS, keyCount: 10 })
+  await page.goto('/')
+  await page.evaluate(() => {
+    window.__disconnects = []
+    window.go.main.App = new Proxy(window.go.main.App, {
+      get(target, method) {
+        if (method === 'Disconnect') return async id => {
+          window.__disconnects.push(id)
+          return { success: true }
+        }
+        return target[method]
+      },
+    })
+  })
+  for (const name of ['alpha', 'gamma']) {
+    await page.locator('.conn-item').filter({ hasText: name }).locator('.conn-main').click()
+  }
+  await page.locator('.btn-collapse').click()
+  const alpha = page.getByRole('group', { name: 'alpha' })
+  const gamma = page.getByRole('group', { name: 'gamma' })
+  const active = page.locator('.compact-switch[aria-current="true"]')
+  await expect(active).toHaveAccessibleName('gamma')
+  await expect(alpha.getByRole('button', { name: /删除/ })).toHaveCount(0)
+  await alpha.getByRole('button', { name: /诊断/ }).click()
+  await page.getByRole('button', { name: '连接概览' }).click()
+  await expect(page.locator('.overview-title')).toHaveText('alpha')
+  await page.keyboard.press('Escape')
+  await expect(active).toHaveAccessibleName('gamma')
+  await alpha.getByRole('button', { name: /编辑/ }).click()
+  await expect(page.locator('.icon-text-input')).toHaveValue('AB12')
+  await page.keyboard.press('Escape')
+  await expect(active).toHaveAccessibleName('gamma')
+  await alpha.getByRole('button', { name: /断开/ }).click()
+  await expect(alpha).toHaveCount(0)
+  expect(await page.evaluate(() => window.__disconnects)).toEqual(['icon-custom'])
+  await expect(active).toHaveAccessibleName('gamma')
+  await gamma.getByRole('button', { name: /断开/ }).click()
+  await expect(page.locator('.conn-list')).toBeVisible()
+  await expect(page.locator('.btn-collapse')).toBeHidden()
+})

@@ -346,6 +346,10 @@ export function SetTTL(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetTTL'](arg1, arg2, arg3);
 }
 
+export function SetTitleBarTheme(arg1) {
+  return window['go']['main']['App']['SetTitleBarTheme'](arg1);
+}
+
 export function StartPubSub(arg1, arg2, arg3) {
   return window['go']['main']['App']['StartPubSub'](arg1, arg2, arg3);
 }

@@ -33,7 +33,7 @@
             <path d="M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
           </svg>
         </button>
-        <label class="fuzzy-check" :class="{ active: fuzzySearch, disabled: !canToggleFuzzy }" title="模糊搜索需要内容自行带*">
+        <label class="fuzzy-check" :class="{ active: fuzzySearch, disabled: !canToggleFuzzy }" :title="t('keyEditor.fuzzyRequireStar')">
           <input v-model="fuzzySearch" type="checkbox" :disabled="!canToggleFuzzy" />
           <span class="fuzzy-indicator" aria-hidden="true" />
           {{ t('keyEditor.fuzzy') }}
@@ -308,7 +308,7 @@
         v-else-if="searchResults === null ? (!hasMore && totalFields > 0) : (!searchHasMore && searchResults.length > 0)"
         class="load-more-hint"
       >
-        field:{{ searchResults === null ? totalFields : searchResults.length }}
+        {{ t('keyEditor.fieldTotal', { n: searchResults === null ? totalFields : searchResults.length }) }}
       </span>
     </div>
 
@@ -1994,7 +1994,7 @@ async function addField() {
   align-items: center;
 }
 .sortable-col { cursor: pointer; user-select: none; }
-.sortable-col:hover { background: rgba(241, 245, 249, 0.98) !important; }
+.hash-table th.sortable-col:hover { color: var(--ui-accent); }
 .sort-icon { display: inline-block; margin-left: 4px; font-size: 10px; color: #cbd5e1; }
 .sort-icon.asc, .sort-icon.desc { color: #3b82f6; font-weight: bold; }
 .load-more {
@@ -2157,56 +2157,6 @@ async function addField() {
   color: #93c5fd;
   border-color: rgba(96, 165, 250, 0.42);
   box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.2);
-}
-.hash-editor.theme-dark .fuzzy-check.disabled {
-  background: rgba(15, 23, 42, 0.72);
-  color: #475569;
-  border-color: rgba(51, 65, 85, 0.82);
-}
-.hash-editor.theme-dark .fuzzy-indicator {
-  background: #475569;
-}
-.hash-editor.theme-dark .fuzzy-check.active .fuzzy-indicator {
-  background: #60a5fa;
-}
-.hash-editor.theme-dark .count,
-.hash-editor.theme-dark .load-more-hint {
-  color: #94a3b8;
-}
-.hash-editor.theme-dark .hash-table th {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.96));
-  color: #94a3b8;
-  border-bottom-color: rgba(51, 65, 85, 0.92);
-}
-.hash-editor.theme-dark .hash-table td {
-  border-bottom-color: rgba(30, 41, 59, 0.92);
-}
-.hash-editor.theme-dark .num-cell,
-.hash-editor.theme-dark .sort-icon {
-  color: #475569;
-}
-.hash-editor.theme-dark .field-cell {
-  color: #93c5fd;
-}
-.hash-editor.theme-dark .val-preview {
-  color: #cbd5e1;
-}
-.hash-editor.theme-dark .value-cell {
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.74), rgba(15, 23, 42, 0.58));
-}
-.hash-editor.theme-dark .sortable-col:hover {
-  background: rgba(30, 41, 59, 0.92) !important;
-}
-.hash-editor.theme-dark .col-resizer {
-  background: rgba(30, 41, 59, 0.94);
-  border-left-color: rgba(51, 65, 85, 0.92);
-  border-right-color: rgba(51, 65, 85, 0.92);
-}
-.hash-editor.theme-dark .load-more {
-  min-height: var(--editor-footer-height);
-  padding: 4px 12px;
-  border-top-color: rgba(51, 65, 85, 0.94);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.98));
 }
 .hash-editor.theme-dark .calc-panel {
   border-color: rgba(51, 65, 85, 0.96);

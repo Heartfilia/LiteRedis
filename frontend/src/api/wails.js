@@ -101,6 +101,7 @@ export const setStringChecked = (connID, db, key, value, token) => callGo('SetSt
 export const hSetChecked = (connID, db, key, field, value, expected, existed) => callGo('HSetChecked', connID, db, key, field, value, expected, existed)
 export const closeApp = () => callGo('CloseApp')
 export const frontendReady = () => callGo('FrontendReady')
+export const setTitleBarTheme = theme => callGo('SetTitleBarTheme', theme)
 export const listOperationTasks = () => callGo('ListOperationTasks')
 export const cancelOperationTask = (id) => callGo('CancelOperationTask', id)
 export const createKey = (connID, req) => callGo('CreateKey', connID, req)

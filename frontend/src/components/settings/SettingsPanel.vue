@@ -9,8 +9,8 @@
         <span class="settings-subpage-sep" aria-hidden="true">/</span>
         <span id="settings-shortcuts-title" class="settings-subpage-title">{{ t('settings.shortcuts') }}</span>
       </div>
-      <span v-else class="settings-title-trigger" @click="handleTitleClick">⚙️ {{ t('settings.title') }}</span>
-      <button class="btn-close" @click="$emit('close')">✕</button>
+      <span v-else class="settings-title-trigger" @click="handleTitleClick"><UiIcon name="settings" :size="18" />{{ t('settings.title') }}</span>
+      <button class="btn-close" :aria-label="t('keyEditor.close')" @click="$emit('close')">✕</button>
     </div>
 
     <div v-show="!showShortcuts" class="settings-body">
@@ -40,6 +40,7 @@
       </div>
 
       <div class="section-title mt">{{ t('settings.valueLoadCount') }}</div>
+      <div class="setting-group">
 
       <div class="setting-item">
         <label>
@@ -156,7 +157,9 @@
         </div>
       </div>
 
+      </div>
       <div class="section-title mt">{{ t('settings.other') }}</div>
+      <div class="setting-group">
 
       <!-- 顶部连接 Tab 暂不开放，保留既有配置以便后续优化。 -->
 
@@ -198,6 +201,19 @@
         </div>
       </div>
 
+      <div class="setting-item">
+        <label for="ui-language">
+          <span class="label-text">{{ t('settings.language') }}</span>
+          <span class="label-hint">{{ t('settings.languageHint') }}</span>
+        </label>
+        <div class="input-unit">
+          <select id="ui-language" v-model="form.language" class="lang-select">
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+      </div>
       <div class="section-title mt">{{ t('settings.proxy') }}</div>
 
       <div class="setting-item">
@@ -293,19 +309,6 @@
           </div>
         </div>
       </template>
-
-      <div class="setting-item">
-        <label>
-          <span class="label-text">{{ t('settings.language') }}</span>
-          <span class="label-hint">{{ t('settings.languageHint') }}</span>
-        </label>
-        <div class="input-unit">
-          <select v-model="form.language" class="lang-select">
-            <option value="zh">中文</option>
-            <option value="en">English</option>
-          </select>
-        </div>
-      </div>
 
       <div class="section-title mt">{{ t('settings.configTransfer') }}</div>
       <div class="setting-item">
@@ -552,6 +555,7 @@ import { ref, reactive, computed, watch, onBeforeUnmount, onMounted } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useUpdateStore } from '../../stores/update.js'
 import WhatsNewModal from '../common/WhatsNewModal.vue'
+import UiIcon from '../common/UiIcon.vue'
 import { getLocalReleaseNotes } from '../../utils/releaseNotes.js'
 import { useI18n } from '../../i18n/index.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
@@ -1142,6 +1146,9 @@ function openGitHub() {
   background: var(--surface-raised);
 }
 .settings-title-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
   cursor: pointer;
   user-select: none;
   letter-spacing: 0.01em;
@@ -1222,15 +1229,16 @@ function openGitHub() {
 .section-title {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--surface-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.9px;
-  margin-bottom: 12px;
-  padding: 5px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-secondary);
+  margin-bottom: 9px;
+  padding: 0 3px;
 }
-.section-title.mt { margin-top: 24px; }
+.section-title.mt { margin-top: 14px; }
+.setting-group { border: 1px solid var(--surface-border); border-radius: 11px; margin-bottom: 10px; background: var(--surface-raised); }
+.setting-group .setting-item { padding: 10px 0; margin: 0 14px; border: 0; border-radius: 0; }
+.setting-group .setting-item + .setting-item { border-top: 1px solid var(--surface-divider); }
 .third-party-import-hint { margin: 0 0 12px; }
 .third-party-platform { flex-wrap: wrap; gap: 12px; }
 .third-party-platform-info { flex: 1; min-width: 0; }
@@ -1442,6 +1450,7 @@ function openGitHub() {
 .lang-select:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.15); }
 
 .settings-footer {
+  gap: 12px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -1494,11 +1503,14 @@ function openGitHub() {
 }
 .footer-actions {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
 }
 .version-box {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: #64748b;
   white-space: nowrap;
@@ -1588,7 +1600,7 @@ function openGitHub() {
 .btn-close-modal:hover { background: #f3f4f6; border-color: #9ca3af; }
 .settings-toast {
   position: fixed;
-  top: 18px;
+  top: calc(var(--titlebar-height) + 18px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 9999;

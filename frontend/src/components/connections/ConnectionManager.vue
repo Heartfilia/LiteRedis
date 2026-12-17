@@ -4,11 +4,11 @@
       <div class="cm-card dialog-in">
         <!-- 顶部 header -->
         <div class="cm-header">
-          <span class="cm-title">{{ pageMode === 'ssh' ? t('connManager.sshManage') : t('connManager.title') }}</span>
+          <span class="cm-title"><UiIcon :name="pageMode === 'ssh' ? 'key' : 'connection'" :size="18" />{{ pageMode === 'ssh' ? t('connManager.sshManage') : t('connManager.title') }}</span>
           <div class="cm-header-actions">
             <button class="btn-new btn-mode" :class="{ 'btn-back-redis': pageMode === 'ssh' }" :disabled="sshBusy" @click="switchPage"><span v-if="pageMode === 'ssh'" aria-hidden="true">←</span>{{ pageMode === 'redis' ? t('connManager.sshManage') : t('connManager.redisManage') }}</button>
             <button class="btn-new" :disabled="sshBusy" @click="pageMode === 'redis' ? newConnection() : newSSHProfile()">＋ {{ pageMode === 'redis' ? t('connManager.newConn') : t('connManager.sshCreate') }}</button>
-            <button class="btn-close" :disabled="sshBusy" @click="requestClose">✕</button>
+            <button class="btn-close" :aria-label="t('keyEditor.close')" :disabled="sshBusy" @click="requestClose">✕</button>
           </div>
         </div>
 
@@ -56,6 +56,7 @@
                 <div v-if="isItemDropPreview(conn.id, 'before')" class="cm-drop-indicator before" />
                 <div v-if="isItemDropPreview(conn.id, 'after')" class="cm-drop-indicator after" />
                 <span :class="['conn-dot', connectionsStore.isConnected(conn.id) ? 'connected' : 'disconnected']" />
+                <EnvironmentBadge :environment="conn.environment" />
                 <div class="conn-info">
                   <span class="conn-name">{{ conn.name }}</span>
                   <span class="conn-host">{{ conn.is_cluster ? '[Cluster]' : conn.host + ':' + conn.port }}</span>
@@ -107,6 +108,7 @@
                   <div v-if="isItemDropPreview(conn.id, 'before')" class="cm-drop-indicator before" />
                   <div v-if="isItemDropPreview(conn.id, 'after')" class="cm-drop-indicator after" />
                   <span :class="['conn-dot', connectionsStore.isConnected(conn.id) ? 'connected' : 'disconnected']" />
+                  <EnvironmentBadge :environment="conn.environment" />
                   <div class="conn-info">
                     <span class="conn-name">{{ conn.name }}</span>
                     <span class="conn-host">{{ conn.is_cluster ? '[Cluster]' : conn.host + ':' + conn.port }}</span>
@@ -176,6 +178,8 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import ConnectionForm from './ConnectionForm.vue'
+import UiIcon from '../common/UiIcon.vue'
+import EnvironmentBadge from '../common/EnvironmentBadge.vue'
 import SSHProfileForm from './SSHProfileForm.vue'
 import { useSSHProfilesStore } from '../../stores/sshProfiles.js'
 import { useConnectionsStore } from '../../stores/connections.js'
@@ -518,7 +522,8 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 .cm-card {
-  width: 800px;
+  width: 836px;
+  height: 740px;
   max-width: 96vw;
   max-height: 88vh;
   background: rgba(255, 255, 255, 0.86);

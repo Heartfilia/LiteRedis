@@ -3,6 +3,14 @@
     class="app-layout"
     :class="[fontSizeClass, `theme-${settingsStore.themeMode || 'light'}`, settingsStore.themeSkin === 'geek' ? 'skin-geek' : '']"
   >
+    <header v-if="macTitleBar" class="window-titlebar" @dblclick="zoomWindow">
+      <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
+        <path d="M1 14l9 4 9-4-3-1.4L10 15.3 4 12.6Z" fill="currentColor" opacity=".6" />
+        <path d="M1 10l9 4 9-4-3-1.4L10 11.3 4 8.6Z" fill="currentColor" opacity=".8" />
+        <path d="M1 6l9 4 9-4-9-4Z" fill="currentColor" />
+      </svg>
+      LiteRedis
+    </header>
     <Sidebar :theme-mode="settingsStore.themeMode || 'light'" />
     <MainContent />
     <OperationTasks />
@@ -57,6 +65,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, provide, watch } from 'vue'
 import { installGlobalShortcuts } from './utils/shortcuts.js'
+import { useWindowTitleBar } from './utils/windowTitleBar.js'
 import Sidebar from './components/layout/Sidebar.vue'
 import MainContent from './components/layout/MainContent.vue'
 import ConnectionManager from './components/connections/ConnectionManager.vue'
@@ -83,6 +92,7 @@ import { getLocalReleaseNotes } from './utils/releaseNotes.js'
 const connectionsStore = useConnectionsStore()
 const sshProfilesStore = useSSHProfilesStore()
 const settingsStore = useSettingsStore()
+const { macTitleBar, zoomWindow } = useWindowTitleBar(settingsStore)
 const updateStore = useUpdateStore()
 const workspaceStore = useWorkspaceStore()
 const { t, lang } = useI18n()
@@ -238,6 +248,7 @@ const showPalette = ref(false)
 function togglePalette() {
   showPalette.value = !showPalette.value
 }
+provide('openPalette', togglePalette)
 
 // ---- 首次使用向导（只在完全没有连接时出现，看过/跳过都不再弹） ----
 const showWelcome = ref(false)
@@ -326,9 +337,34 @@ onBeforeUnmount(() => {
 </script>
 
 <style>
-.write-warning { position: fixed; top: 8px; left: 28%; right: 16px; z-index: 1100; padding: 10px; max-height: 25vh; overflow: auto; overflow-wrap: anywhere; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; font-size: 12px; }
+.write-warning { position: fixed; top: calc(var(--titlebar-height) + 8px); left: 28%; right: 16px; z-index: 1100; padding: 10px; max-height: 25vh; overflow: auto; overflow-wrap: anywhere; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; font-size: 12px; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+:root { --titlebar-height: 0px; }
+html.mac-titlebar { --titlebar-height: 32px; }
+/* The native traffic lights and this transparent drag target float over the
+   columns. Only their contents are inset, so each surface reaches the top. */
+.window-titlebar {
+  --wails-draggable: drag;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 15;
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 88px;
+  font-size: var(--ui-font-title);
+  font-weight: 600;
+  letter-spacing: -.2px;
+  color: var(--app-text);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.window-titlebar svg { color: #dc4640; pointer-events: none; }
+.theme-dark .window-titlebar svg { color: #ff8078; }
+.skin-geek .window-titlebar svg { color: #60a5fa; }
 .app-layout {
   --ui-font-title: 13px;
   --ui-font-body: 12px;
@@ -417,6 +453,45 @@ html.skin-geek::after {
     radial-gradient(circle at right 18%, rgba(222, 237, 187, 0.6), transparent 30%),
     linear-gradient(180deg, #eaf3d8 0%, #dbe9c4 100%);
 }
+/* macOS: use a continuous sidebar, key list and editor instead of three
+   bordered cards under a separate caption. The split follows panel resizing. */
+.mac-titlebar .app-layout {
+  --app-shell-gap: 0px;
+  --app-shell-inner-gap: 0px;
+  --app-panel-radius: 0px;
+  --app-sidebar-bg: #eaf0f7;
+  --key-list-bg: var(--surface-chrome);
+}
+.mac-titlebar .app-layout.theme-dark { --app-sidebar-bg: #141e2d; }
+.mac-titlebar .app-layout.theme-green {
+  --app-sidebar-bg: #e6f0d2;
+  --key-list-bg: #f2f8e8;
+  --app-panel-bg: #fdfff6;
+}
+.mac-titlebar .app-layout .sidebar,
+.mac-titlebar .app-layout .main-content .key-tree-panel,
+.mac-titlebar .app-layout .main-content .key-editor-panel {
+  padding-top: var(--titlebar-height);
+  border: 0;
+  box-shadow: none;
+}
+.mac-titlebar .app-layout .sidebar { border-right: 1px solid var(--app-panel-border); }
+.mac-titlebar .sidebar.collapsed { width: 80px; min-width: 80px; }
+.mac-titlebar .app-layout .main-content .key-tree-panel { --app-panel-bg: var(--key-list-bg); }
+.mac-titlebar .app-layout .key-tree .key-search-bar,
+.mac-titlebar .app-layout .key-editor .key-header {
+  background: var(--app-panel-bg);
+  border-bottom-color: var(--app-panel-border);
+  padding-top: 6px;
+}
+.mac-titlebar .main-content .resizer {
+  margin: 0;
+  border-radius: 0;
+  background: linear-gradient(to right, var(--app-panel-border) 1px, var(--app-panel-bg) 1px);
+}
+.mac-titlebar .main-content .resizer:hover,
+.mac-titlebar .main-content.is-resizing .resizer { background: #60a5fa; }
+.mac-titlebar .editor-watermark-layer { top: var(--titlebar-height); }
 /* 护眼模式的淡绿叠层：只影响颜色，不吃事件 */
 .theme-tint {
   position: fixed;
@@ -493,7 +568,7 @@ html.skin-geek::after {
 }
 .app-toast {
   position: fixed;
-  top: 18px;
+  top: calc(var(--titlebar-height) + 18px);
   left: 50%;
   transform: translateX(-50%);
   /* 浮在最上层：面板/弹窗里触发的提示也要能看见 */

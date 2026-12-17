@@ -10,6 +10,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -53,8 +55,11 @@ func main() {
 		appMenu.Append(menu.EditMenu())
 		appMenu.Append(menu.WindowMenu())
 	}
+	prepareTitleBar()
 	err := wails.Run(&options.App{
 		Title:     "LiteRedis",
+		Mac:       &mac.Options{TitleBar: mac.TitleBarHidden()},
+		Windows:   &windows.Options{WindowClassName: mainWindowClass},
 		Width:     ws.Width,
 		Height:    ws.Height,
 		MinWidth:  minAppWidth,

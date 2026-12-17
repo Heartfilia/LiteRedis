@@ -174,6 +174,19 @@ test('conflicts preserve String draft and unknown outcome blocks repeat save', a
   expect(await page.evaluate(() => window.__writes.length)).toBe(2)
 })
 
+test('cancelling a collapsed sidebar disconnect preserves the draft and the active connection', async ({ page }) => {
+  await openValue(page, { string_val: 'original' })
+  const editor = page.locator('.string-editor textarea')
+  await editor.fill('unsaved draft')
+  await page.locator('.btn-collapse').click()
+  const disconnect = page.getByRole('button', { name: /断开连接.*dev/ })
+  await disconnect.click()
+  await page.locator('.confirmation-cancel').click()
+  await expect(editor).toHaveValue('unsaved draft')
+  await expect(disconnect).toBeEnabled()
+  await expect(page.locator('.compact-switch[aria-current="true"]')).toHaveAccessibleName('dev')
+})
+
 test('connection navigation can be declined without losing a String draft', async ({ page }) => {
   await openValue(page, { string_val: 'original' })
   await page.locator('.string-editor textarea').fill('my draft')

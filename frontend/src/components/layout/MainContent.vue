@@ -110,7 +110,7 @@ function startResize(e) {
   flex-direction: column;
   flex: 1;
   overflow: hidden;
-  height: 100vh;
+  min-height: 0;
   min-width: 0;
   padding: var(--app-shell-gap) var(--app-shell-gap) var(--app-shell-gap) var(--app-shell-inner-gap);
   gap: 0;

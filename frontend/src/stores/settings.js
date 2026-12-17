@@ -124,6 +124,8 @@ export const useSettingsStore = defineStore('settings', {
           if (savedThemeMode) this.themePreference = normalizeThemePreference(savedThemeMode)
         } catch (e) {}
         watchSystemTheme(this)
+        // Restore the workspace and title bar before the settings request completes.
+        this.applyTheme()
         const s = await getSettings()
         if ((s.revision ?? 0) < this.revision) return
         this.revision = s.revision ?? 0
@@ -154,10 +156,8 @@ export const useSettingsStore = defineStore('settings', {
         this.connectionTabsEnabled = s.connection_tabs_enabled === true
         setLanguage(this.language)
         this.loaded = true
-        this.applyTheme()
       } catch (e) {
         console.error('load settings failed', e)
-        this.applyTheme()
       }
     },
 

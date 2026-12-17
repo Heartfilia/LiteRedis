@@ -6,6 +6,7 @@
       :key="row.path"
       class="json-row"
       :class="{ 'is-wrap': wrap }"
+      :style="{ paddingLeft: (matches ? 4 : 4 + Math.min(row.depth, 16) * 16) + 'px' }"
       data-vrow
       :data-vkey="row.path"
       :data-vindex="row.index"
@@ -83,7 +84,7 @@ const virtualizer = useVariableVirtualizer({
   items: rows,
   keyOf: (row) => row.path,
   resetToken: () => props.matches ?? props.data,
-  estimate: () => (props.wrap ? 44 : 22),
+  estimate: () => (props.wrap ? 48 : 24),
   overscan: 10,
   threshold: 200,
 })
@@ -237,9 +238,9 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   position: relative;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  line-height: 1.7;
+  font-family: var(--ui-code);
+  font-size: var(--ui-font-title, 13px);
+  line-height: 24px;
 }
 .json-pad {
   pointer-events: none;

@@ -3,33 +3,32 @@
     <div class="form-scroll">
       <h3>{{ isEdit ? t('connManager.editConn') : t('connManager.newConn') }}</h3>
 
-      <div class="form-group">
-        <label>{{ t('connManager.nameRequired') }}</label>
-        <input v-model="form.name" type="text" placeholder="My Redis" />
-      </div>
-
-      <div class="form-group">
-        <label>{{ t('connManager.groupOptional') }}</label>
-        <input
-          v-model="form.group"
-          type="text"
-          :placeholder="t('connManager.groupPlaceholder')"
-          @focus="showGroupSuggestions = true"
-          @blur="hideGroupSuggestions"
-        />
-        <div v-if="showGroupSuggestions && filteredGroups.length" class="group-suggestions">
-          <button
-            v-for="g in filteredGroups"
-            :key="g"
-            type="button"
-            class="group-suggestion-item"
-            @mousedown.prevent="selectGroup(g)"
-          >
-            {{ g }}
-          </button>
+      <div class="identity-row">
+        <div class="form-group">
+          <label for="connection-name">{{ t('connManager.nameRequired') }}</label>
+          <input id="connection-name" v-model="form.name" type="text" placeholder="My Redis" />
+        </div>
+        <div class="form-group">
+          <label for="connection-group">{{ t('connManager.groupOptional') }}</label>
+          <input
+            id="connection-group"
+            v-model="form.group"
+            type="text"
+            :placeholder="t('connManager.groupPlaceholder')"
+            @focus="showGroupSuggestions = true"
+            @blur="hideGroupSuggestions"
+          />
+          <div v-if="showGroupSuggestions && filteredGroups.length" class="group-suggestions">
+            <button
+              v-for="g in filteredGroups"
+              :key="g"
+              type="button"
+              class="group-suggestion-item"
+              @mousedown.prevent="selectGroup(g)"
+            >{{ g }}</button>
+          </div>
         </div>
       </div>
-
       <div class="form-group">
         <label for="connection-environment">{{ t('environment.label') }}</label>
         <select id="connection-environment" v-model="form.environment" class="environment-select" aria-describedby="connection-environment-hint">
@@ -41,39 +40,32 @@
         <div id="connection-environment-hint" class="field-hint">{{ t('environment.hint') }}</div>
       </div>
 
-      <div class="form-group toggle-row">
-        <label>{{ t('connManager.clusterMode') }}</label>
-        <input type="checkbox" v-model="form.isCluster" />
-      </div>
-
-      <div class="form-group toggle-row">
-        <label>{{ t('connManager.readOnly') }}</label>
-        <input type="checkbox" v-model="form.readOnly" />
+      <div class="identity-row connection-options">
+        <div class="form-group toggle-row">
+          <label for="cluster-enabled">{{ t('connManager.clusterMode') }}</label>
+          <input id="cluster-enabled" type="checkbox" v-model="form.isCluster" />
+        </div>
+        <div class="form-group toggle-row">
+          <label for="connection-readonly">{{ t('connManager.readOnly') }}</label>
+          <input id="connection-readonly" type="checkbox" v-model="form.readOnly" />
+        </div>
       </div>
       <div class="field-hint">{{ t('connManager.readOnlyHint') }}</div>
 
       <template v-if="!form.isCluster">
         <div class="form-row">
           <div class="form-group flex1">
-            <label>Host *</label>
-            <input v-model="form.host" type="text" placeholder="127.0.0.1" />
+            <label for="redis-host">{{ t('connManager.host') }} *</label>
+            <input id="redis-host" v-model="form.host" type="text" placeholder="127.0.0.1" />
           </div>
           <div class="form-group w100">
-            <label>Port</label>
-            <input v-model.number="form.port" type="number" placeholder="6379" min="1" max="65535" />
+            <label for="redis-port">{{ t('connManager.port') }}</label>
+            <input id="redis-port" v-model.number="form.port" type="number" placeholder="6379" min="1" max="65535" />
           </div>
-        </div>
-        <div class="form-group">
-          <label>{{ t('connManager.username') }}</label>
-          <input v-model="form.username" type="text" :placeholder="t('connManager.usernamePlaceholder')" autocomplete="off" />
-        </div>
-        <div class="form-group">
-          <label>Password</label>
-          <input v-model="form.password" type="password" :placeholder="t('connManager.passwordPlaceholder')" />
-        </div>
-        <div class="form-group w80">
-          <label>{{ t('connManager.dbIndex') }}</label>
-          <input v-model.number="form.db" type="number" min="0" max="15" placeholder="0" />
+          <div class="form-group w80">
+            <label for="redis-db">{{ t('connManager.dbIndex') }}</label>
+            <input id="redis-db" v-model.number="form.db" type="number" min="0" max="15" placeholder="0" />
+          </div>
         </div>
       </template>
 
@@ -88,15 +80,18 @@
         </div>
         <div class="field-hint">{{ t('connManager.allowClusterScanHint') }}</div>
         <div class="field-hint field-hint-warning">{{ t('connManager.allowClusterScanWarning') }}</div>
-        <div class="form-group">
-          <label>{{ t('connManager.username') }}</label>
-          <input v-model="form.username" type="text" :placeholder="t('connManager.usernamePlaceholder')" autocomplete="off" />
-        </div>
-        <div class="form-group">
-          <label>Password</label>
-          <input v-model="form.password" type="password" :placeholder="t('connManager.passwordPlaceholder')" />
-        </div>
       </template>
+
+      <div class="identity-row">
+        <div class="form-group">
+          <label for="redis-username">{{ t('connManager.username') }}</label>
+          <input id="redis-username" v-model="form.username" type="text" :placeholder="t('connManager.usernamePlaceholder')" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label for="redis-password">{{ t('connManager.password') }}</label>
+          <input id="redis-password" v-model="form.password" type="password" :placeholder="t('connManager.passwordPlaceholder')" />
+        </div>
+      </div>
 
       <div class="tls-section">
         <div class="form-group toggle-row">
@@ -160,7 +155,7 @@
 
       <div class="icon-color-section">
         <div class="form-group">
-          <label>Icon Color</label>
+          <label>{{ t('connManager.iconColor') }}</label>
           <div class="icon-color-card">
             <div class="icon-color-preview">
               <span class="icon-preview-badge" :class="{ 'icon-preview-badge-text': previewIconCompact }" :style="{ background: previewIconColor }">
@@ -169,9 +164,9 @@
                 </span>
               </span>
               <div class="icon-preview-text">
-                <div class="icon-preview-title">Connection Icon</div>
+                <div class="icon-preview-title">{{ t('connManager.iconPreview') }}</div>
                 <div class="icon-preview-subtitle">
-                  {{ normalizedIconColor ? normalizedIconColor.toUpperCase() : 'Default palette' }}
+                  {{ normalizedIconColor ? normalizedIconColor.toUpperCase() : t('connManager.iconDefault') }}
                 </div>
               </div>
             </div>
@@ -184,7 +179,7 @@
                 placeholder="#5C7F9E"
               />
               <button type="button" class="btn-secondary btn-color-reset" @click="form.iconColor = ''">
-                Default
+                {{ t('connManager.iconDefault') }}
               </button>
             </div>
             <div class="icon-text-row">
@@ -197,23 +192,24 @@
                 @input="form.iconText = normalizeIconText($event.target.value)"
               />
               <button type="button" class="btn-secondary btn-color-reset" @click="form.iconText = ''">
-                Auto
+                {{ t('connManager.iconAuto') }}
               </button>
             </div>
-            <div class="field-hint">Icon text: up to 4 characters, two per line. Leave empty to use the name initial.</div>
+            <div class="field-hint">{{ t('connManager.iconHint') }}</div>
             <div class="icon-color-swatches">
               <button
                 v-for="color in ICON_COLOR_PRESETS"
                 :key="color"
                 type="button"
                 class="icon-swatch"
+                :aria-label="color"
                 :class="{ active: normalizedIconColor === color }"
                 :style="{ background: color }"
                 @click="form.iconColor = color"
               />
             </div>
           </div>
-          <div class="field-hint">Leave empty to use the default connection color.</div>
+          <div class="field-hint">{{ t('connManager.iconColorHint') }}</div>
         </div>
       </div>
       <ConnectionDiagnosis :config="{ ...buildCfg(), ssh: form.sshEnabled ? selectedSSHProfile?.ssh || null : null }" />
@@ -623,7 +619,11 @@ textarea { resize: vertical; font-family: monospace; }
 }
 .toggle-row { display: flex; align-items: center; justify-content: space-between; }
 .toggle-row input[type=checkbox] { width: 14px; height: 14px; flex: 0 0 auto; }
-.form-row { display: flex; gap: 8px; }
+.form-row { display: flex; gap: 12px; }
+.identity-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.connection-options .toggle-row { border-radius: var(--radius-md); padding: 9px 11px; background: var(--surface-base); margin-bottom: 2px; }
+.connection-options label { margin: 0; cursor: pointer; }
+.form-scroll > .field-hint { margin-bottom: 14px; }
 .flex1 { flex: 1; }
 .w100 { width: 100px; }
 .w80 { width: 80px; }

@@ -159,17 +159,16 @@ onBeforeUnmount(cancel)
 
 <style scoped>
 .filter-toggle, .filter-panel {
-  --accent: #1d4ed8;
-  --border: #cbd5e1;
-  --muted: #475569;
-  --input: #fff;
+  --accent: var(--ui-accent);
+  --border: var(--ui-rule);
+  --muted: var(--ui-secondary);
+  --input: var(--ui-input);
   font-size: 11px;
 }
-.dark { --accent: #93c5fd; --border: #475569; --muted: #cbd5e1; --input: #0f172a; color-scheme: dark; }
 .filter-toggle { display: flex; align-items: center; margin-left: auto; }
 .filter-toggle button, .filter-panel button { font: inherit; color: var(--accent); cursor: pointer; background: transparent; }
 .filter-toggle button { display: flex; align-items: center; gap: 3px; padding: 2px 4px; border: 0; }
-.filter-toggle.active, .filter-toggle:hover { border-radius: 6px; background: rgba(59, 130, 246, .15); }
+.filter-toggle.active, .filter-toggle:hover { border-radius: 6px; background: var(--ui-selected); }
 .filter-panel { flex: 1 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 42vh; overflow: auto; padding: 3px 1px; }
 .line { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; }
 .pair, .actions { display: flex; gap: 5px; }
@@ -179,7 +178,7 @@ onBeforeUnmount(cancel)
   min-width: 0; padding: 4px 5px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); font-size: 11px;
 }
 .filter-panel input, .filter-panel select { color: inherit; }
-.filter-panel button.apply { color: white; background: #2563eb; border-color: #2563eb; }
+.filter-panel button.apply { color: white; background: var(--ui-accent-solid); border-color: transparent; }
 .filter-panel button:disabled { cursor: not-allowed; opacity: .55; }
 .hint { color: var(--muted); line-height: 1.45; }
 .error { color: #b91c1c; }

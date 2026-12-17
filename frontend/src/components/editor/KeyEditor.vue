@@ -1,8 +1,25 @@
 <template>
   <div class="key-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <!-- 未选中 key -->
-    <div v-if="!selectedKey" class="empty-state">
-      {{ t('keyEditor.selectKeyHint') }}
+    <div v-if="!selectedKey" class="empty-state workspace-start">
+      <UiIcon v-if="workspaceStore.activeConnID" name="key" :size="36" />
+      <svg v-else viewBox="0 0 40 40" width="44" height="44" aria-hidden="true" class="start-mark">
+        <path d="M2 28l18 8 18-8-6-2.8-12 5.4-12-5.4Z" fill="currentColor" opacity=".55" />
+        <path d="M2 20l18 8 18-8-6-2.8-12 5.4-12-5.4Z" fill="currentColor" opacity=".8" />
+        <path d="M2 12l18 8 18-8-18-8Z" fill="currentColor" />
+      </svg>
+      <h2>{{ workspaceStore.activeConnID ? t('keyEditor.noSelection') : t('keyEditor.workspace') }}</h2>
+      <div class="start-actions">
+        <button v-if="!workspaceStore.activeConnID" type="button" @click="openConnManager()">
+          <UiIcon name="connection" />{{ t('sidebar.manageConn') }}<UiIcon name="chevron" :size="13" />
+        </button>
+        <button type="button" @click="openPalette">
+          <UiIcon name="search" />{{ t('sidebar.palette') }}<kbd>{{ paletteShortcut }}</kbd>
+        </button>
+        <button v-if="!workspaceStore.activeConnID" type="button" @click="openSettings()">
+          <UiIcon name="settings" />{{ t('cmdk.openSettings') }}<UiIcon name="chevron" :size="13" />
+        </button>
+      </div>
     </div>
 
     <!-- 加载中 -->
@@ -24,12 +41,12 @@
       <div class="key-header">
         <div class="key-meta">
           <!-- key 名点击即复制 -->
-          <span
+          <button type="button"
             class="key-name"
             :title="keyCopied ? t('keyEditor.copiedKeyName') : t('keyEditor.copyKeyName')"
             :class="{ copied: keyCopied }"
             @click="copyKeyName"
-          >{{ keyValue.key }}</span>
+          >{{ keyValue.key }}</button>
           <span class="type-badge" :style="{ background: typeColor.bg, color: typeColor.text }">
             {{ typeColor.label }}
           </span>
@@ -43,7 +60,7 @@
             :disabled="activeReadOnly"
             @click="toggleTTLEdit"
           >
-            TTL
+            <UiIcon name="clock" :size="13" /> TTL <span v-if="liveTTL === -1">∞</span><span v-else-if="liveTTL != null && liveTTL >= 0">{{ liveTTL }}s</span>
           </button>
           <span v-if="activeReadOnly" class="readonly-chip" :title="t('keyEditor.readOnlyHint')">🔒</span>
         </div>
@@ -176,7 +193,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, inject, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import UiIcon from '../common/UiIcon.vue'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -196,6 +214,10 @@ import InlineDeleteConfirm from '../common/InlineDeleteConfirm.vue'
 import { isConnectionErrorMessage } from '../../utils/connection.js'
 
 const { t } = useI18n()
+const openConnManager = inject('openConnManager')
+const openSettings = inject('openSettings')
+const openPalette = inject('openPalette')
+const paletteShortcut = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
@@ -210,7 +232,7 @@ const keyValue = computed(() => workspaceStore.keyValue)
 const keyValueLoading = computed(() => workspaceStore.keyValueLoading)
 const keyValueRefreshing = computed(() => workspaceStore.keyValueRefreshing)
 const keyValueError = computed(() => workspaceStore.keyValueError)
-const typeColor = computed(() => getTypeColor(keyValue.value?.type))
+const typeColor = computed(() => getTypeColor(keyValue.value?.type, settingsStore.themeMode))
 const ttlTriggerRef = ref(null)
 const ttlPopoverRef = ref(null)
 const ttlPopoverStyle = ref({})
@@ -404,6 +426,19 @@ onBeforeUnmount(() => {
   padding: 24px;
   text-align: center;
 }
+.workspace-start { color: var(--surface-muted); gap: 14px; }
+.start-mark { color: #e85953; }
+.workspace-start h2 { font-size: 17px; color: var(--surface-text); font-weight: 600; }
+.start-actions { width: min(266px, 100%); display: grid; gap: 3px; }
+.start-actions button {
+  color: var(--ui-secondary); display: flex; gap: 10px; padding: 0 12px;
+  align-items: center; min-height: 39px; background: transparent; border: none;
+  border-radius: 8px; cursor: pointer; font-size: var(--ui-font-title);
+}
+.start-actions button:hover { color: var(--ui-accent); background: var(--ui-hover); }
+.start-actions button > :first-child { color: var(--ui-accent); }
+.start-actions button > :last-child { margin-left: auto; color: var(--surface-muted); }
+.start-actions kbd { font: 11px/1.6 var(--ui-code); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--surface-border); background: var(--surface-chrome); }
 .loading-state { color: #6b7280; }
 .key-editor.theme-dark .loading-state {
   color: #94a3b8;
@@ -486,12 +521,14 @@ onBeforeUnmount(() => {
   background: linear-gradient(180deg, rgba(17, 24, 39, 0.99), rgba(11, 18, 32, 0.995));
   backdrop-filter: none;
 }
-.key-meta { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 420px; flex-wrap: wrap; }
+.key-meta { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 360px; flex-wrap: wrap; }
 .key-name {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 13px;
   font-weight: 600;
-  color: #1e40af;
+  color: var(--surface-text);
+  text-align: left;
+  border: none;
   max-width: min(100%, 720px);
   white-space: normal;
   word-break: break-all;
@@ -499,23 +536,13 @@ onBeforeUnmount(() => {
   line-height: 1.45;
   cursor: pointer;
   border-radius: var(--radius-md);
-  padding: 3px 9px;
-  background: rgba(239, 246, 255, 0.75);
-  box-shadow: inset 0 0 0 1px rgba(191, 219, 254, 0.82);
+  padding: 4px 6px;
+  background: transparent;
   transition: background var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
-.key-editor.theme-dark .key-name {
-  color: #93c5fd;
-  background: rgba(30, 41, 59, 0.92);
-  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.28);
-}
 .key-name:hover {
-  background: rgba(219, 234, 254, 0.92);
-  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.9);
-}
-.key-editor.theme-dark .key-name:hover {
-  background: rgba(30, 64, 175, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.5);
+  background: var(--ui-hover);
+  color: var(--ui-accent);
 }
 .key-name.copied {
   background: rgba(191, 219, 254, 0.96);
@@ -542,7 +569,7 @@ onBeforeUnmount(() => {
   height: 22px;
   font-size: 10px;
   padding: 0 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 5px;
   font-weight: 600;
   flex-shrink: 0;
   letter-spacing: 0.04em;
@@ -551,12 +578,14 @@ onBeforeUnmount(() => {
 }
 .ttl-chip {
   display: inline-flex;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
   align-items: center;
   justify-content: center;
   min-height: 22px;
   height: 22px;
   padding: 0 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 5px;
   border: 1px solid rgba(226, 232, 240, 0.96);
   background: rgba(255, 255, 255, 0.88);
   color: #94a3b8;
@@ -600,9 +629,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 247, 237, 0.96);
   border-color: rgba(253, 186, 116, 0.92);
 }
-.ttl-chip.permanent {
-  color: #94a3b8;
-}
+.ttl-chip.permanent { color: var(--ui-secondary); }
 .ttl-chip.missing {
   color: #b91c1c;
   background: rgba(255, 241, 242, 0.9);
@@ -690,55 +717,33 @@ onBeforeUnmount(() => {
   height: 30px;
   min-height: 30px;
   padding: 0;
-  border-radius: 10px;
+  border-radius: 7px;
   flex: 0 0 32px;
 }
-.key-actions .top-action-btn,
-:deep(.key-actions .header-action-delete > .btn-tiny) {
-  border-color: rgba(203, 213, 225, 0.92);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.94));
-  color: #64748b;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+.key-editor .key-header .key-actions .top-action-btn,
+.key-header :deep(.key-actions .header-action-delete > .btn-tiny.danger) {
+  color: var(--ui-secondary);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
 }
-.key-actions .top-action-btn:hover,
-:deep(.key-actions .header-action-delete > .btn-tiny:hover) {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(241, 245, 249, 0.96));
-  border-color: rgba(148, 163, 184, 0.96);
-  color: #334155;
-  transform: translateY(-1px);
+.key-editor .key-header .key-actions .top-action-btn:hover:enabled {
+  color: var(--ui-accent);
+  background: var(--ui-hover);
 }
-.key-editor.theme-dark .key-actions .top-action-btn,
-.key-editor.theme-dark :deep(.key-actions .header-action-delete > .btn-tiny) {
-  border-color: rgba(71, 85, 105, 0.92);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.98), rgba(15, 23, 42, 0.96));
-  color: #cbd5e1;
-  box-shadow: 0 6px 14px rgba(2, 6, 23, 0.24), inset 0 1px 0 rgba(148, 163, 184, 0.04);
+.key-header :deep(.key-actions .header-action-delete > .btn-tiny.danger:hover) {
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger);
 }
-.key-editor.theme-dark .key-actions .top-action-btn:hover,
-.key-editor.theme-dark :deep(.key-actions .header-action-delete > .btn-tiny:hover) {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.98), rgba(30, 64, 175, 0.16));
-  border-color: rgba(96, 165, 250, 0.32);
-  color: #f8fafc;
-}
-:deep(.key-actions .header-action-delete > .btn-tiny.danger-confirm) {
-  background: linear-gradient(180deg, #ef4444, #dc2626);
-  border-color: #dc2626;
-  color: #fff;
-}
-:deep(.key-actions .header-action-delete > .btn-tiny.danger) {
-  border-color: rgba(203, 213, 225, 0.92);
-  color: #64748b;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 0 0 1px rgba(255, 255, 255, 0.18);
-}
-.key-editor.theme-dark :deep(.key-actions .header-action-delete > .btn-tiny.danger) {
-  border-color: rgba(71, 85, 105, 0.92);
-  color: #cbd5e1;
-  box-shadow: 0 6px 14px rgba(2, 6, 23, 0.24), inset 0 0 0 1px rgba(148, 163, 184, 0.04);
+.key-header :deep(.key-actions .header-action-delete > .btn-tiny.danger.danger-confirm) {
+  background: #c22936;
+  color: white;
 }
 .key-actions .top-action-btn svg,
 :deep(.key-actions .header-action-delete > .btn-tiny.icon-only svg) {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   display: block;
   overflow: visible;
 }

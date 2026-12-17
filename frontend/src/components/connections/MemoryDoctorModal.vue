@@ -4,7 +4,7 @@
       <div class="doctor-card dialog-in">
         <header class="doctor-header">
           <div class="doctor-title-wrap">
-            <div class="doctor-title">{{ t('memoryDoctor.title') }}</div>
+            <div class="doctor-title"><UiIcon name="memory" :size="18" />{{ t('memoryDoctor.title') }}</div>
             <div class="doctor-subtitle">
               {{ connectionName }} · db={{ displayDB }} · {{ t('memoryDoctor.subtitle') }}
             </div>
@@ -173,6 +173,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useI18n } from '../../i18n/index.js'
+import UiIcon from '../common/UiIcon.vue'
 import { cancelMemoryScan, getConnectionDB, getDatabases, scanMemoryReportForDB } from '../../api/wails.js'
 import { EventsOff, EventsOn } from '../../../wailsjs/runtime/runtime.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
@@ -329,7 +330,7 @@ function typeColor(type) {
 }
 
 function typePillStyle(type) {
-  const color = getTypeColor(type)
+  const color = getTypeColor(type, themeMode.value)
   return { background: color.bg, color: color.text }
 }
 

@@ -2,7 +2,7 @@
   <div
     class="tree-row"
     :class="`theme-${settingsStore.themeMode || 'light'}`"
-    :style="{ paddingLeft: depth * 24 + 'px' }"
+    :style="{ paddingLeft: depth * 16 + 'px' }"
     data-vrow
     :data-row-index="index"
   >
@@ -10,7 +10,7 @@
       v-for="level in depth"
       :key="level"
       class="row-guide"
-      :style="{ left: (level - 1) * 24 + 'px' }"
+      :style="{ left: (level - 1) * 16 + 13 + 'px' }"
       aria-hidden="true"
     />
 
@@ -46,8 +46,8 @@
           <path d="M2.5 7.5h15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
         </svg>
       </span>
-      <span class="node-label">{{ node.label }}</span>
-      <span class="node-count">({{ node.count }})</span>
+      <span class="node-label" :title="node.fullPath">{{ node.label }}</span>
+      <span class="node-count">{{ node.count }}</span>
     </div>
 
     <!-- 叶节点（key） -->
@@ -67,10 +67,10 @@
         @change="workspaceStore.toggleKeySelection(node.fullPath)"
       />
       <span class="leaf-indent" />
-      <span class="node-label leaf-label">{{ node.label }}</span>
-      <span v-if="node.ttl > 0" class="ttl-badge" title="TTL">T</span>
-      <span class="type-badge" :style="{ background: getTypeColor(node.keyType).bg, color: getTypeColor(node.keyType).text }">
-        {{ getTypeColor(node.keyType).label }}
+      <span class="node-label leaf-label" :title="node.fullPath">{{ node.label }}</span>
+      <span v-if="node.ttl > 0" class="ttl-badge" title="TTL" aria-label="TTL"><UiIcon name="clock" :size="13" /></span>
+      <span class="type-badge" :style="{ background: typeColor.bg, color: typeColor.text }">
+        {{ typeColor.label }}
       </span>
     </div>
   </div>
@@ -81,6 +81,7 @@ import { computed } from 'vue'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { getTypeColor } from '../../utils/typeColors.js'
+import UiIcon from '../common/UiIcon.vue'
 
 const props = defineProps({
   node: { type: Object, required: true },
@@ -90,6 +91,7 @@ const props = defineProps({
 
 const workspaceStore = useWorkspaceStore()
 const settingsStore = useSettingsStore()
+const typeColor = computed(() => getTypeColor(props.node.keyType, settingsStore.themeMode))
 const selectedKey = computed(() => workspaceStore.selectedKey)
 const selectionMode = computed(() => workspaceStore.selectionMode)
 const isChecked = computed(() => workspaceStore.selectedKeySet.has(props.node.fullPath))
@@ -165,12 +167,11 @@ function onLeafClick(fullPath, event) {
 .tree-row {
   position: relative;
 }
-/* 每层目录画一条虚线导轨，和原来嵌套 children 的边框观感一致 */
 .row-guide {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-left: 1px dashed rgba(203, 213, 225, 0.72);
+  border-left: 1px solid var(--surface-border);
   pointer-events: none;
 }
 .tree-row.theme-dark .row-guide {
@@ -189,24 +190,19 @@ function onLeafClick(fullPath, event) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 8px;
   cursor: pointer;
-  border-radius: var(--radius-lg);
+  border-radius: 6px;
   font-size: 13px;
   min-height: 32px;
   color: #27364a;
   transition: background var(--motion-base) ease, color var(--motion-base) ease, box-shadow var(--motion-base) ease;
 }
-.node-row:hover {
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.92), rgba(241, 245, 249, 0.92));
-  color: #0f172a;
-}
-.node-row.selected {
-  background: linear-gradient(180deg, rgba(239, 246, 255, 0.96), rgba(219, 234, 254, 0.92));
-  color: #1d4ed8;
-  box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.7);
-}
-.dir-row { color: #475569; }
+.node-row:hover { background: var(--ui-hover); }
+.tree-row .node-row.selected { background: var(--ui-selected); color: var(--ui-accent); }
+.node-row.checked { box-shadow: inset 0 0 0 1px var(--ui-accent); }
+.dir-row { color: var(--ui-secondary); }
+.dir-row.expanded .folder-icon { color: var(--ui-accent); }
 .expand-icon {
   color: #94a3b8;
   width: 12px;
@@ -237,53 +233,40 @@ function onLeafClick(fullPath, event) {
 }
 .node-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leaf-label {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-family: var(--ui-code);
+  font-size: var(--ui-font-body);
+  font-weight: 500;
 }
 .node-count {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--surface-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
-.leaf-indent { width: 16px; flex-shrink: 0; }
+.leaf-indent { width: 12px; flex-shrink: 0; }
 .type-badge {
   font-size: 10px;
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
   font-weight: 700;
   letter-spacing: 0.03em;
 }
 .ttl-badge {
-  font-size: 10px;
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
-  background: rgba(254, 243, 199, 0.95);
   color: #b45309;
-  font-weight: 600;
   flex-shrink: 0;
 }
 .tree-row.theme-dark .node-row {
   color: #e5edf8;
 }
-.tree-row.theme-dark .node-row:hover {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.94));
-  color: #f8fafc;
-}
-.tree-row.theme-dark .node-row.selected {
-  background: linear-gradient(180deg, rgba(30, 64, 175, 0.3), rgba(30, 64, 175, 0.2));
-  color: #dbeafe;
-  box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.46);
-}
-.tree-row.theme-dark .dir-row,
+.tree-row.theme-dark .node-row.selected { color: var(--ui-accent); }
+.tree-row.theme-dark .dir-row { color: var(--ui-secondary); }
 .tree-row.theme-dark .node-count,
 .tree-row.theme-dark .expand-icon {
   color: #94a3b8;
 }
 .tree-row.theme-dark .ttl-badge {
-  background: rgba(120, 53, 15, 0.42);
   color: #fdba74;
 }
 .tree-row {

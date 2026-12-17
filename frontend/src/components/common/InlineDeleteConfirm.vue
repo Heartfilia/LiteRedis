@@ -3,18 +3,13 @@
     <button
       type="button"
       class="btn-tiny danger"
+      :aria-label="iconOnly ? label : undefined"
+      :title="iconOnly ? label : undefined"
+      :aria-expanded="open"
       :class="[{ 'danger-confirm': open }, { 'icon-only': iconOnly }]"
       @click.stop="toggleOpen"
     >
-      <svg v-if="iconOnly" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-        <path
-          d="M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.9"
-          stroke-linecap="round"
-        />
-      </svg>
+      <UiIcon v-if="iconOnly" name="trash" :size="15" />
       <template v-else>{{ label }}</template>
     </button>
     <Teleport to="body">
@@ -51,6 +46,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
+import UiIcon from './UiIcon.vue'
 
 const props = defineProps({
   label: { type: String, default: 'Delete' },

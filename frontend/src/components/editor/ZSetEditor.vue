@@ -109,7 +109,7 @@
         v-else-if="searchResults === null ? (!hasMore && totalMembers > 0) : (!searchHasMore && searchResults.length > 0)"
         class="load-more-hint"
       >
-        member:{{ searchResults === null ? totalMembers : searchResults.length }}
+        {{ t('keyEditor.memberTotal', { n: searchResults === null ? totalMembers : searchResults.length }) }}
       </span>
     </div>
 
@@ -781,7 +781,7 @@ async function copyMember(member) {
 }
 .member-th { user-select: none; -webkit-user-select: none; }
 .sortable-col { cursor: pointer; user-select: none; }
-.sortable-col:hover { background: rgba(241, 245, 249, 0.98) !important; }
+.zset-table th.sortable-col:hover { color: var(--ui-accent); }
 .sort-icon { display: inline-block; margin-left: 4px; font-size: 10px; color: #cbd5e1; }
 .sort-icon.asc, .sort-icon.desc { color: #3b82f6; font-weight: bold; }
 .load-more {
@@ -840,39 +840,8 @@ async function copyMember(member) {
   color: #e2e8f0;
   border-color: rgba(71, 85, 105, 0.96);
 }
-.zset-editor.theme-dark .count,
-.zset-editor.theme-dark .load-more-hint {
-  color: #94a3b8;
-}
-.zset-editor.theme-dark .zset-table th {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.96));
-  color: #94a3b8;
-  border-bottom-color: rgba(51, 65, 85, 0.92);
-}
-.zset-editor.theme-dark .zset-table td {
-  border-bottom-color: rgba(30, 41, 59, 0.92);
-}
-.zset-editor.theme-dark .num-cell,
-.zset-editor.theme-dark .sort-icon {
-  color: #475569;
-}
 .zset-editor.theme-dark .score-cell {
   color: #fbbf24;
-}
-.zset-editor.theme-dark .val-preview {
-  color: #cbd5e1;
-}
-.zset-editor.theme-dark .sortable-col:hover {
-  background: rgba(30, 41, 59, 0.92) !important;
-}
-.zset-editor.theme-dark .col-resizer {
-  background: rgba(30, 41, 59, 0.94);
-  border-left-color: rgba(51, 65, 85, 0.92);
-  border-right-color: rgba(51, 65, 85, 0.92);
-}
-.zset-editor.theme-dark .load-more {
-  border-top-color: rgba(51, 65, 85, 0.94);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.98));
 }
 .zset-editor.theme-dark .btn-tiny {
   background: rgba(15, 23, 42, 0.94);

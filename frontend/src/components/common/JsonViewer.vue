@@ -8,6 +8,7 @@
       <button
         class="json-wrap-btn"
         :class="{ active: wrap }"
+        :aria-pressed="wrap"
         :title="t('keyEditor.jsonAutoWrap')"
         @click="wrap = !wrap"
       >
@@ -89,7 +90,9 @@ const matches = computed(() => term.value ? searchJsonRows(toRaw(props.data), te
   color: var(--json-summary);
   justify-content: flex-end;
   align-items: center;
-  padding: 6px 8px 2px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--surface-chrome);
   flex-shrink: 0;
 }
 .json-viewer-bar input {
@@ -97,19 +100,20 @@ const matches = computed(() => term.value ? searchJsonRows(toRaw(props.data), te
   min-width: 60px;
   max-width: 280px;
   margin-right: auto;
-  padding: 4px 8px;
-  color: var(--json-key);
-  background: transparent;
-  border: 1px solid var(--json-sep);
+  padding: 5px 9px;
+  color: var(--surface-text);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-rule);
   border-radius: var(--radius-sm);
   font: inherit;
 }
 .json-viewer-bar input::placeholder { color: var(--json-summary); }
+.json-viewer-bar input:focus { outline: none; box-shadow: var(--ui-focus); border-color: var(--ui-accent); }
 .json-wrap-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
+  height: 26px;
   padding: 0 8px;
   border: 1px solid rgba(203, 213, 225, 0.96);
   border-radius: var(--radius-sm);
