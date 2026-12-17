@@ -78,30 +78,29 @@ const RELEASE_085_BETA_FEATURES = {
 * Intel Macs have a dedicated download. The Windows x64 installer and portable editions can run side by side, sharing connections and settings while keeping separate DB selections and drafts. Updates target the running copy and check for unsaved work before restarting.`,
 }
 
-const RELEASE_086_CHANGES = {
-  zh: `* 标题栏随工作区切换主题。macOS 将应用名称移到原生窗口按钮旁，三栏背景延伸至窗口顶部。Windows 和 Linux 的配色效果取决于系统版本和桌面环境。
+const RELEASE_090_NOTES = {
+  zh: `## v0.9.0 更新内容（相较 v0.8.5）
+* 标题栏随工作区切换主题。macOS 将应用名称移到原生窗口按钮旁，三栏背景延伸至窗口顶部。Windows 和 Linux 的配色效果取决于系统版本和桌面环境。
 * 未连接时可从快速开始进入连接管理、命令面板和设置。侧栏顶部显示连接数量和管理入口，Key 列表突出选中项，底部标明 DB 和键总数。
 * 折叠侧栏放大连接图标，显示环境和只读标识。每个连接都可直接诊断、编辑或断开，无需先切换工作区。macOS 将这三个按钮排在图标右侧，窄栏排在图标下方。
 * 编辑区直接显示 TTL 倒计时，String 标记未保存的修改，JSON 树按层级缩进。优化集合工具栏、表格和暗色主题下的类型标记。
 * 连接表单将相关字段并排显示，常用设置按组排列。统一命令台、实时监控、内存体检、发布订阅等窗口的标题和操作区。`,
-  en: `* The title bar follows the workspace theme. On macOS, the app name sits next to the native window controls and all three panels extend to the top edge. Colour support on Windows and Linux depends on the OS version and desktop environment.
+  en: `## What’s new in v0.9.0 (since v0.8.5)
+* The title bar follows the workspace theme. On macOS, the app name sits next to the native window controls and all three panels extend to the top edge. Colour support on Windows and Linux depends on the OS version and desktop environment.
 * Quick start opens the connection manager, command palette and settings. The sidebar shows a connection count and management shortcut. Selected keys stand out, with the DB and total key count in the footer.
 * The collapsed sidebar shows larger icons, environment badges and read-only indicators. Open diagnostics, edit or disconnect any connection without switching workspaces. These buttons sit beside the icon on macOS and below it in narrower sidebars.
 * The editor shows the TTL countdown and flags unsaved String edits. Nested JSON is indented. Collection tools, tables and dark mode type labels are easier to read.
 * Related connection fields appear side by side, with common settings grouped together. The console, monitor, memory report and Pub/Sub now share a consistent header and action layout.`,
 }
 
-// v0.8.6 发布前，本地构建继续预览本轮改动。
+// 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。
 export const PENDING_RELEASE_NOTES = {
-  zh: `## 待发布更新\n${RELEASE_086_CHANGES.zh}`,
-  en: `## Pending changes\n${RELEASE_086_CHANGES.en}`,
+  zh: '## 待发布更新\n暂无新的待发布内容。',
+  en: '## Pending changes\nNo pending changes yet.',
 }
 
 export const RELEASE_NOTES = {
-  '0.8.6': {
-    zh: `## v0.8.6 更新内容（相较 v0.8.5）\n${RELEASE_086_CHANGES.zh}`,
-    en: `## What’s new in v0.8.6 (since v0.8.5)\n${RELEASE_086_CHANGES.en}`,
-  },
+  '0.9.0': RELEASE_090_NOTES,
   '0.8.5': RELEASE_085_NOTES,
   '0.8.5-beta.4': {
     zh: `## v0.8.5-beta.4 预览版（相较 v0.8.4）
