@@ -3,7 +3,6 @@ package config
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -15,25 +14,16 @@ type WindowState struct {
 	Height int `json:"height"`
 }
 
-var (
-	winMu      sync.Mutex
-	windowPath string
-)
-
-func init() {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = os.TempDir()
-	}
-	appDir := filepath.Join(dir, "LiteRedis")
-	_ = os.MkdirAll(appDir, 0700)
-	windowPath = filepath.Join(appDir, "window.json")
-}
+var winMu sync.Mutex
 
 // LoadWindowState 从磁盘读取窗口状态，失败时返回默认值
 func LoadWindowState() WindowState {
 	winMu.Lock()
 	defer winMu.Unlock()
+	windowPath, err := storageFile("window.json")
+	if err != nil {
+		return WindowState{X: -1, Y: -1, Width: 1280, Height: 800}
+	}
 	data, err := os.ReadFile(windowPath)
 	if err != nil {
 		return WindowState{X: -1, Y: -1, Width: 1280, Height: 800}
@@ -56,9 +46,13 @@ func LoadWindowState() WindowState {
 func SaveWindowState(ws WindowState) error {
 	winMu.Lock()
 	defer winMu.Unlock()
+	windowPath, err := storageFile("window.json")
+	if err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(ws, "", "  ")
 	if err != nil {
 		return err
 	}
-	return AtomicWriteFile(windowPath, data, 0644)
+	return AtomicWriteFile(windowPath, data, 0600)
 }

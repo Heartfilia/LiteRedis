@@ -19,6 +19,10 @@ The directory contains the following files:
 
 - `Info.plist` - the main plist file used for Mac builds. It is used when building using `wails build`.
 - `Info.dev.plist` - same as the main plist file but used when building using `wails dev`.
+- `package-icons.sh` - Wails runs this hook for both Intel and Apple Silicon bundles. It installs the icons and renews the ad-hoc signature before distribution signing or packaging.
+- `render-icons.swift` and `icon.json` - generate two representations from `build/appicon.png`. The compatibility ICNS uses a centered 824 px tile on a 1024 px canvas. The macOS 26+ catalog uses the original artwork without margins, so the system applies the mask only once.
+
+With Xcode 26 or later selected, `LITEREDIS_REQUIRE_ICON_CATALOG=1 wails build` exercises the release path. Command Line Tools alone support local ICNS-only builds. To check sizing, compare the same app in Finder and the Dock on macOS 15 and 26+, including the 32 px and 128 px previews. Check the letters as well as the outer tile: a grey plate can hide a second reduction in size.
 
 ## Windows
 

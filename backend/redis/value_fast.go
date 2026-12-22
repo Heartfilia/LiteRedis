@@ -43,7 +43,7 @@ func getValueKnownType(ctx context.Context, client redis.UniversalClient, key, k
 		return readStringPreview(ctx, client, key)
 
 	case "list":
-		cached, hit := peekListChunk(scope, key, int64(offset), listCount)
+		cached, hit := peekListChunk(client, scope, key, int64(offset), listCount)
 		lenCmd := pipe.LLen(ctx, key)
 		var rangeCmd *redis.StringSliceCmd
 		if !hit {
@@ -61,7 +61,7 @@ func getValueKnownType(ctx context.Context, client redis.UniversalClient, key, k
 		items := cached
 		if !hit {
 			items = rangeCmd.Val()
-			storeListChunk(scope, key, int64(offset), items)
+			storeListChunk(client, scope, key, int64(offset), items)
 			if int64(len(items)) > listCount {
 				items = items[:listCount]
 			}

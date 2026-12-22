@@ -114,10 +114,11 @@ async function save() {
 }
 async function remove() {
   if (busy.value) return
+  const { id, updated_at } = props.profile
   working.value = true
   try {
     if (!await askConfirmation(t('connManager.sshDeleteConfirm'))) return
-    const result = await store.remove(form.id)
+    const result = await store.remove(id, updated_at)
     ok.value = !!result.success
     message.value = result.message || ''
     if (result.success) emit('deleted')

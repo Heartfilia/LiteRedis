@@ -200,7 +200,6 @@ import { useConnectionsStore } from '../../stores/connections.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
-import { getKeyInfo } from '../../api/wails.js'
 import { getTypeColor } from '../../utils/typeColors.js'
 import StringEditor from './StringEditor.vue'
 import HashEditor from './HashEditor.vue'
@@ -211,7 +210,6 @@ import StreamEditor from './StreamEditor.vue'
 import KeyCompare from './KeyCompare.vue'
 import TTLEditor from '../common/TTLEditor.vue'
 import InlineDeleteConfirm from '../common/InlineDeleteConfirm.vue'
-import { isConnectionErrorMessage } from '../../utils/connection.js'
 
 const { t } = useI18n()
 const openConnManager = inject('openConnManager')
@@ -305,23 +303,9 @@ async function doRename() {
 // 刷新
 async function refreshKey() {
   if (!selectedKey.value) return
-  const preserveCurrentValue = keyValue.value?.type === 'list'
-  if (preserveCurrentValue) {
-    try {
-      const info = await getKeyInfo(workspaceStore.activeConnID, selectedKey.value)
-      if (workspaceStore.keyValue && workspaceStore.keyValue.key === selectedKey.value) {
-        workspaceStore.keyValue = {
-          ...workspaceStore.keyValue,
-          ttl: info.ttl,
-          total_count: typeof info.count === 'number' ? info.count : workspaceStore.keyValue.total_count,
-        }
-      }
-    } catch (e) {}
-  }
-  await workspaceStore.selectKey(selectedKey.value, { preserveCurrentValue })
-  if (keyValueError.value && isConnectionErrorMessage(keyValueError.value)) {
-    await connectionsStore.handleConnectionFailure(workspaceStore.activeConnID, keyValueError.value)
-  }
+  // GetValue already includes TTL and count. Replacing a list with interim
+  // metadata would reset its draft before selectKey can ask for confirmation.
+  await workspaceStore.selectKey(selectedKey.value, { preserveCurrentValue: keyValue.value?.type === 'list' })
 }
 
 async function doDelete() {

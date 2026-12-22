@@ -30,7 +30,7 @@ export function CloseApp():Promise<void>;
 
 export function CompleteOnboarding():Promise<config.OperationResult>;
 
-export function Connect(arg1:string):Promise<main.ConnectResult>;
+export function Connect(arg1:string,arg2:string,arg3:number):Promise<main.ConnectResult>;
 
 export function CopyKeysToConnection(arg1:string,arg2:string,arg3:Array<string>,arg4:boolean):Promise<config.BatchKeyResult>;
 
@@ -40,11 +40,11 @@ export function CreateKey(arg1:string,arg2:config.CreateKeyRequest):Promise<conf
 
 export function DBSize(arg1:string):Promise<number>;
 
-export function DeleteConnection(arg1:string):Promise<config.OperationResult>;
+export function DeleteConnection(arg1:string,arg2:string):Promise<config.OperationResult>;
 
 export function DeleteKey(arg1:string,arg2:string):Promise<config.OperationResult>;
 
-export function DeleteSSHProfile(arg1:string):Promise<config.OperationResult>;
+export function DeleteSSHProfile(arg1:string,arg2:string):Promise<config.OperationResult>;
 
 export function DiagnoseConnection(arg1:config.ConnectionConfig):Promise<redis.ConnectionDiagnosis>;
 
@@ -104,7 +104,7 @@ export function HSetChecked(arg1:string,arg2:number,arg3:string,arg4:string,arg5
 
 export function ImportConnectionsFromFile():Promise<config.ImportSummary>;
 
-export function ImportKeysFromFile(arg1:string,arg2:boolean):Promise<config.BatchKeyResult>;
+export function ImportKeysFromFile(arg1:string,arg2:boolean,arg3:number,arg4:string):Promise<config.BatchKeyResult>;
 
 export function InspectLoadedKeys(arg1:string,arg2:number,arg3:Array<string>):Promise<Array<redis.KeyInspection>>;
 
@@ -184,7 +184,7 @@ export function StartUpdate():Promise<main.UpdateResult>;
 
 export function StopPubSub(arg1:string):Promise<config.OperationResult>;
 
-export function SyncConnections(arg1:Record<string, number>):Promise<Array<string>>;
+export function SyncConnections(arg1:Record<string, number>,arg2:Record<string, string>):Promise<main.ConnectionSnapshot>;
 
 export function TestConnection(arg1:config.ConnectionConfig):Promise<config.OperationResult>;
 

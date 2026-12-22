@@ -395,7 +395,7 @@
             <span class="label-hint">{{ t('settings.releaseFeaturesHint') }}</span>
           </label>
           <div class="input-unit">
-            <button type="button" class="local-api-btn" @click="showFeatures = true">
+            <button type="button" class="local-api-btn" @click="openFeatures">
               {{ t('settings.releaseFeaturesOpen') }}
             </button>
           </div>
@@ -501,7 +501,7 @@
 
     <WhatsNewModal
       v-if="showFeatures"
-      :version="(featureNotes?.version || appVersion).replace(/^v/i, '')"
+      :version="releaseKey(featureNotes?.version || appVersion)"
       :body="featureNotes?.body || t('settings.releaseFeaturesMissing')"
       :url="featureNotes?.url || ''"
       @close="showFeatures = false"
@@ -556,7 +556,7 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useUpdateStore } from '../../stores/update.js'
 import WhatsNewModal from '../common/WhatsNewModal.vue'
 import UiIcon from '../common/UiIcon.vue'
-import { getLocalReleaseNotes } from '../../utils/releaseNotes.js'
+import { getLocalReleaseNotes, releaseKey } from '../../utils/releaseNotes.js'
 import { useI18n } from '../../i18n/index.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { getAppVersion, getLocalAPIInfo, regenerateLocalAPIToken, exportConnectionsToFile, importConnectionsFromFile, previewThirdPartyImport, applyThirdPartyImport, cancelThirdPartyImport } from '../../api/wails.js'
@@ -624,6 +624,10 @@ function openDiagnostics() {
 }
 const showFeatures = ref(false)
 const featureNotes = computed(() => getLocalReleaseNotes(appVersion.value, lang.value))
+function openFeatures() {
+  showFeatures.value = true
+  if (featureNotes.value) void settingsStore.openNotesOnce(appVersion.value)
+}
 const showShortcuts = ref(false)
 let disposeShortcutsEscape = null
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -31,14 +30,11 @@ var (
 	knownHostsPath string
 )
 
-func init() {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = os.TempDir()
+func hostFile() (string, error) {
+	if knownHostsPath != "" {
+		return knownHostsPath, nil
 	}
-	appDir := filepath.Join(dir, "LiteRedis")
-	_ = os.MkdirAll(appDir, 0700)
-	knownHostsPath = filepath.Join(appDir, "ssh_known_hosts.json")
+	return config.KnownHostsPath()
 }
 
 // setKnownHostsPathForTest 供测试注入临时路径
@@ -108,9 +104,14 @@ func ForgetKnownHost(host string, port int) error {
 }
 
 func loadKnownHostsLocked() (knownHostStore, error) {
-	store := knownHostStore{Hosts: make(map[string]knownHostEntry)}
-	data, err := os.ReadFile(knownHostsPath)
+	var store knownHostStore
+	path, err := hostFile()
+	if err != nil {
+		return store, err
+	}
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		store.Hosts = make(map[string]knownHostEntry)
 		return store, nil
 	}
 	if err != nil {
@@ -121,7 +122,7 @@ func loadKnownHostsLocked() (knownHostStore, error) {
 		return store, fmt.Errorf("SSH host fingerprint file is corrupted; restore it from a trusted backup: %w", err)
 	}
 	if store.Hosts == nil {
-		store.Hosts = make(map[string]knownHostEntry)
+		return store, fmt.Errorf("SSH host fingerprint file has no host records; restore it from a trusted backup")
 	}
 	return store, nil
 }
@@ -131,5 +132,9 @@ func saveKnownHostsLocked(store knownHostStore) error {
 	if err != nil {
 		return err
 	}
-	return config.AtomicWriteFile(knownHostsPath, data, 0600)
+	path, err := hostFile()
+	if err != nil {
+		return err
+	}
+	return config.AtomicWriteFile(path, data, 0600)
 }

@@ -1,12 +1,17 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
 
 permissions:
   contents: read
+
+# A dispatch (even from a tag) is always a local preview, never a release.
+env:
+  LR_BUILD_VERSION: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-local.ci.{0}.{1}', github.run_id, github.run_attempt) || github.ref_name }}
 
 jobs:
   # Recheck the tagged commit, even if main previously passed CI.
@@ -46,15 +51,25 @@ jobs:
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
       - name: Build macOS app
+        env:
+          LITEREDIS_REQUIRE_ICON_CATALOG: '1'
         run: |
           node .github/scripts/set-product-version.mjs
-          wails build -platform darwin/${{ matrix.arch }} -clean -ldflags "-X main.AppVersion=$GITHUB_REF_NAME"
+          wails build -platform darwin/${{ matrix.arch }} -clean -ldflags "-X main.AppVersion=$LR_BUILD_VERSION"
 
-      - name: Verify macOS architecture
+      - name: Verify macOS architecture, icon resources and signature
         run: |
-          binary=build/bin/LiteRedis.app/Contents/MacOS/LiteRedis
+          app=build/bin/LiteRedis.app
+          binary="$app/Contents/MacOS/LiteRedis"
           xcrun lipo "$binary" -archs
           xcrun lipo "$binary" -verify_arch "${{ matrix.cpu }}"
+          plist="$app/Contents/Info.plist"
+          test "$(plutil -extract CFBundleIconFile raw "$plist")" = iconfile
+          test "$(plutil -extract CFBundleIconName raw "$plist")" = Icon
+          test -s "$app/Contents/Resources/iconfile.icns"
+          xcrun assetutil --info "$app/Contents/Resources/Assets.car" > "$RUNNER_TEMP/icons.json"
+          jq -e 'any(.[]; .Name == "Icon" and .AssetType == "Icon Image")' "$RUNNER_TEMP/icons.json"
+          codesign --verify --deep --strict "$app"
 
       - name: Package .app → dmg
         run: |
@@ -71,11 +86,14 @@ jobs:
             -format UDZO \
             LiteRedis-macos-${{ matrix.arch }}.dmg
           hdiutil verify LiteRedis-macos-${{ matrix.arch }}.dmg
+          shasum -a 256 LiteRedis-macos-${{ matrix.arch }}.dmg > macos-${{ matrix.arch }}.sha256
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: build/bin/LiteRedis-macos-${{ matrix.arch }}.dmg
+          path: |
+            build/bin/LiteRedis-macos-${{ matrix.arch }}.dmg
+            build/bin/macos-${{ matrix.arch }}.sha256
           if-no-files-found: error
 
   # ─────────────────────────────────────────
@@ -125,17 +143,20 @@ jobs:
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0
 
       - name: Build
-        run: wails build -platform linux/amd64 -clean -tags webkit2_41 -ldflags "-X main.AppVersion=$GITHUB_REF_NAME"
+        run: wails build -platform linux/amd64 -clean -tags webkit2_41 -ldflags "-X main.AppVersion=$LR_BUILD_VERSION"
 
       - name: Package → tar.gz
         run: |
           cd build/bin
           tar -czf LiteRedis-linux-amd64.tar.gz LiteRedis
+          sha256sum LiteRedis-linux-amd64.tar.gz > linux-amd64.sha256
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-amd64
-          path: build/bin/LiteRedis-linux-amd64.tar.gz
+          path: |
+            build/bin/LiteRedis-linux-amd64.tar.gz
+            build/bin/linux-amd64.sha256
           if-no-files-found: error
 
   # ─────────────────────────────────────────
@@ -176,16 +197,30 @@ jobs:
           node .github/scripts/set-product-version.mjs
 
       - name: Build portable EXE and installer
-        run: wails build -platform windows/amd64 -nsis -clean -ldflags "-X main.AppVersion=$env:GITHUB_REF_NAME"
+        run: wails build -platform windows/amd64 -nsis -clean -ldflags "-X main.AppVersion=$env:LR_BUILD_VERSION"
 
       - name: Verify installed path detection and portable update handoff
-        run: go test -v -count=1 -timeout 90s -run '^TestWindows' .
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'literedis-package-tests'
+          $env:GOPATH = go env GOPATH
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'literedis-home'
+          $null = New-Item -ItemType Directory -Force -Path $env:USERPROFILE
+          go test -v -count=1 -timeout 120s -run '^TestWindows|^TestSharedAppSessions$|^TestUpdateWorkspace' .
 
       - name: Check installation, upgrade and uninstall in a temporary directory
         timeout-minutes: 5
         env:
           LR_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          LR_SMOKE_DUAL_WINDOWS: ${{ github.event_name == 'workflow_dispatch' }}
         run: ./.github/scripts/test-windows-package.ps1
+
+      - name: Hash Windows packages at source
+        working-directory: build/bin
+        run: |
+          'LiteRedis-amd64-installer.exe', 'LiteRedis.exe' | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content -Encoding ascii windows-amd64.sha256
 
       - uses: actions/upload-artifact@v4
         with:
@@ -194,17 +229,17 @@ jobs:
           path: |
             build/bin/LiteRedis.exe
             build/bin/LiteRedis-amd64-installer.exe
+            build/bin/windows-amd64.sha256
 
   # ─────────────────────────────────────────
-  # 汇总发布 GitHub Release
+  # Compare against the hashes produced on the original build runners.
   # ─────────────────────────────────────────
-  release:
-    name: Create GitHub Release
+  verify:
+    name: Verify five packages
     needs: [build-macos, build-linux-amd64, build-windows]
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -213,13 +248,29 @@ jobs:
 
       - name: Require all five downloads and verify SHA-256 manifest
         working-directory: artifacts
-        run: |
-          packages=(LiteRedis-macos-arm64.dmg LiteRedis-macos-amd64.dmg LiteRedis-linux-amd64.tar.gz LiteRedis-amd64-installer.exe LiteRedis.exe)
-          for file in "${packages[@]}"; do
-            test -s "$file" || { echo "Missing or empty: $file"; exit 1; }
-          done
-          sha256sum "${packages[@]}" > SHA256SUMS
-          sha256sum -c SHA256SUMS
+        run: node ../.github/scripts/verify-packages.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: artifacts/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Verify release downloads against the checked manifest
+        working-directory: artifacts
+        run: sha256sum --strict -c SHA256SUMS
 
       - name: Create Release
         uses: softprops/action-gh-release@v2

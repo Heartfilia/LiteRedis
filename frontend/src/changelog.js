@@ -93,6 +93,29 @@ const RELEASE_090_NOTES = {
 * Related connection fields appear side by side, with common settings grouped together. The console, monitor, memory report and Pub/Sub now share a consistent header and action layout.`,
 }
 
+const RELEASE_091_NOTES = {
+  zh: `## v0.9.1 更新内容（相较 v0.9.0）
+* 连接、SSH 账号、设置和更新日志查看记录统一保存在 ~/.literedis/config，调试日志保存在 ~/.literedis/logs。首次启动只复制缺少的文件，已有配置优先，旧文件保留作备份。Windows 安装版和便携版请一起升级，以便继续共享配置。
+* 自动升级的下载包和校验文件集中在用户主目录的 .literedis/updates 下。升级成功后清理旧版程序和本次下载，暂缓重启时保留所需文件。
+* 修复同一版本的更新日志可能在重启后重复弹出的问题。安装版与便携版共用每个版本的打开记录，仍可在设置中随时查看。
+* 调整 macOS 上的 Dock 和访达图标，修正旧系统中图标偏大的问题。Intel 和 Apple Silicon 版都由系统选择适合当前 macOS 版本的图标。
+* 多窗口共享配置时，连接和删除操作会核对配置版本。另一窗口更改地址、默认 DB 或 SSH 连接参数后，旧窗口保留草稿，重连不再恢复旧目标的选区。
+* 取消切库时恢复原 DB 显示；命令台 SELECT 成功后清除旧库的 Key 和批量选区。复制和导入确认期间配置或目标变化时中止操作。
+* 重连会先恢复原 DB，失败时保持断开。修复更换实例后 List 翻页可能显示旧数据、同名 Key 的成员搜索条件跨 DB 混用的问题。
+* 其他窗口开启只读后，已打开的集合成员编辑弹窗保留草稿并禁用保存。导入选择文件后会再次核对目标和只读状态。
+* List 元素和 ZSet 分数行内编辑改为按 Enter 或点击确认保存，切换窗口或取消刷新不再自动写入。`,
+  en: `## What’s new in v0.9.1 (since v0.9.0)
+* Connections, SSH profiles, settings and What’s New history now live in ~/.literedis/config, with debug logs in ~/.literedis/logs. The first launch copies only missing files and preserves the originals as backups. On Windows, upgrade both installed and portable copies to keep sharing settings.
+* Automatic updates download packages and checksums to .literedis/updates in your home folder. Successful updates remove the previous app and downloaded files. Files needed for a deferred restart are kept until you exit.
+* Fixed repeated What’s New popups after restarting. Installed and portable copies share a per-version opening record. You can still reopen the notes in Settings at any time.
+* Fixed oversized Dock and Finder icons on older macOS versions. On both Intel and Apple Silicon, macOS selects the appropriate icon for the system version.
+* Connections and deletions now check the shared profile version. If another window changes the endpoint, default DB or SSH transport, drafts remain available and reconnecting no longer restores the previous target’s selection.
+* Cancelling a DB switch restores the selector. A successful Console SELECT clears keys and batch selections from the previous DB. Copy and import stop if the configuration or target changes during confirmation.
+* Reconnecting restores the previous DB first and stays disconnected if this fails. List pages no longer reuse data from a previous server, and member searches for identically named keys are scoped to each DB.
+* Open collection editors keep drafts and disable saving when another window enables read-only mode. Import rechecks the target and read-only state after file selection.
+* Press Enter or click confirm to save inline List or ZSet score edits. Changing windows or cancelling a refresh no longer triggers a write.`,
+}
+
 // 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。
 export const PENDING_RELEASE_NOTES = {
   zh: '## 待发布更新\n暂无新的待发布内容。',
@@ -100,6 +123,7 @@ export const PENDING_RELEASE_NOTES = {
 }
 
 export const RELEASE_NOTES = {
+  '0.9.1': RELEASE_091_NOTES,
   '0.9.0': RELEASE_090_NOTES,
   '0.8.5': RELEASE_085_NOTES,
   '0.8.5-beta.4': {

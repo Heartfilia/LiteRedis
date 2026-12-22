@@ -176,9 +176,9 @@
               class="sidebar-delete-confirm"
               :label="t('sidebar.delete')"
               :confirm-text="t('sidebar.confirmDelete')"
-              :reset-token="`${conn.id}:${activeConnID || ''}`"
+              :reset-token="`${conn.id}:${conn.updated_at}:${activeConnID || ''}`"
               :icon-only="true"
-              @confirm="removeConnection(conn.id)"
+              @confirm="removeConnection(conn)"
             />
           </div>
         </div>
@@ -288,9 +288,9 @@
                   class="sidebar-delete-confirm"
                   :label="t('sidebar.delete')"
                   :confirm-text="t('sidebar.confirmDelete')"
-                  :reset-token="`${conn.id}:${activeConnID || ''}`"
+                  :reset-token="`${conn.id}:${conn.updated_at}:${activeConnID || ''}`"
                   :icon-only="true"
-                  @confirm="removeConnection(conn.id)"
+                  @confirm="removeConnection(conn)"
                 />
               </div>
             </div>
@@ -366,7 +366,7 @@
         <div class="ctx-item" @click="openEdit(ctxMenu.conn); ctxMenu.visible = false">{{ t('sidebar.edit') }}</div>
         <button type="button" class="ctx-item ctx-copy" :disabled="connectionsStore.duplicatingIds.has(ctxMenu.conn.id)" @click="duplicateConnection(ctxMenu.conn)">{{ t('connManager.copyConn') }}</button>
         <div class="ctx-divider" />
-        <div class="ctx-item ctx-danger" @click="removeConnection(ctxMenu.conn.id); ctxMenu.visible = false">{{ t('sidebar.delete') }}</div>
+        <div class="ctx-item ctx-danger" @click="removeConnection(ctxMenu.conn)">{{ t('sidebar.delete') }}</div>
       </div>
     </Teleport>
 
@@ -975,9 +975,11 @@ async function handleConnect(conn) {
   }
 }
 
-async function removeConnection(id) {
+async function removeConnection(conn) {
+  const { id } = conn
   ctxMenu.value.visible = false
-  const result = await connectionsStore.remove(id)
+  const result = await connectionsStore.remove(conn)
+  if (result?.cancelled) return
   if (result?.success) {
     if (activeConnID.value === id) {
       await workspaceStore.setActiveConn(null, '')

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +17,22 @@ func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (st
 		execPath = resolved
 	}
 
-	stagePath := execPath + ".new"
-	_ = os.Remove(stagePath)
+	// A rename within the target filesystem replaces the old binary in one
+	// step, even when the user's home is on a different mount.
+	stage, err := os.CreateTemp(filepath.Dir(execPath), ".literedis-stage-*")
+	if err != nil {
+		return "", false, err
+	}
+	stagePath := stage.Name()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = os.Remove(stagePath)
+		}
+	}()
+	if err := stage.Close(); err != nil {
+		return "", false, err
+	}
 	if strings.HasSuffix(strings.ToLower(asset.Name), ".tar.gz") {
 		if err := extractTarGzBinary(assetPath, filepath.Base(execPath), stagePath); err != nil {
 			return "", false, err
@@ -28,26 +41,11 @@ func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (st
 		return "", false, err
 	}
 	if err := os.Chmod(stagePath, 0755); err != nil {
-		_ = os.Remove(stagePath)
 		return "", false, err
 	}
-
-	oldPath := execPath + ".old"
-	_ = os.Remove(oldPath)
-	if err := os.Rename(execPath, oldPath); err != nil {
-		_ = os.Remove(stagePath)
-		return "", false, fmt.Errorf("替换可执行文件失败: %w", err)
-	}
-	if err := os.Rename(stagePath, execPath); err != nil {
-		_ = os.Rename(oldPath, execPath)
-		_ = os.Remove(stagePath)
-		return "", false, fmt.Errorf("写入新版本失败: %w", err)
-	}
-
-	script := fmt.Sprintf("pid=%d\nwhile kill -0 \"$pid\" 2>/dev/null; do sleep 0.2; done\nrm -f %s\nexec %s\n",
-		os.Getpid(), shellQuote(oldPath), shellQuote(execPath))
-	if err := runDetachedShell(script); err != nil {
+	if err := runDetachedShell(buildBinaryApplyScript(os.Getpid(), execPath, stagePath)); err != nil {
 		return "", false, err
 	}
-	return "更新完成，应用正在重启", true, nil
+	handedOff = true
+	return "更新已就绪，应用正在重启", true, nil
 }

@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// installDownloadedUpdate 挂载 dmg、把 .app 复制到目标位置旁边，
-// 然后交给后台脚本：等当前进程退出后原子替换并重新打开应用。
+// Keep the DMG and mount inside the download workspace. Only the final
+// replacement needs a scratch directory on the installation volume.
 func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (string, bool, error) {
 	if !strings.HasSuffix(strings.ToLower(asset.Name), ".dmg") {
 		return "", false, fmt.Errorf("macOS 仅支持 dmg 更新包: %s", asset.Name)
@@ -26,47 +26,49 @@ func installDownloadedUpdate(assetPath string, asset ReleaseAsset, _ []byte) (st
 	if strings.Contains(bundle, "/AppTranslocation/") {
 		return "", false, fmt.Errorf("应用被 Gatekeeper 限制在只读位置，请先执行 xattr -dr com.apple.quarantine \"/Applications/LiteRedis.app\" 后重新打开")
 	}
-	if err := ensureWritableDir(filepath.Dir(bundle)); err != nil {
-		return "", false, err
-	}
+	return stageMacUpdate(assetPath, bundle, runDetachedShell)
+}
 
-	mountPoint, err := os.MkdirTemp("", "literedis-mount-*")
+func stageMacUpdate(assetPath, bundle string, launch func(string) error) (string, bool, error) {
+	stage, err := os.MkdirTemp(filepath.Dir(bundle), ".literedis-stage-*")
 	if err != nil {
+		return "", false, fmt.Errorf("安装目录不可写，请把应用移动到「应用程序」后重试: %w", err)
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	mountPoint := filepath.Join(filepath.Dir(assetPath), "mount")
+	if err := os.Mkdir(mountPoint, 0700); err != nil {
 		return "", false, err
 	}
-	defer os.RemoveAll(mountPoint)
+	defer os.Remove(mountPoint)
 
 	if out, err := exec.Command("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint, assetPath).CombinedOutput(); err != nil {
 		return "", false, fmt.Errorf("挂载更新包失败: %s", strings.TrimSpace(string(out)))
 	}
-	detached := false
-	detach := func() {
-		if detached {
-			return
-		}
-		detached = true
-		_ = exec.Command("hdiutil", "detach", mountPoint, "-force").Run()
-	}
-	defer detach()
+	defer func() { _ = exec.Command("hdiutil", "detach", mountPoint, "-force").Run() }()
 
 	srcBundle, err := findAppBundle(mountPoint)
 	if err != nil {
 		return "", false, err
 	}
 
-	stagedBundle := bundle + ".update"
-	_ = os.RemoveAll(stagedBundle)
+	stagedBundle := filepath.Join(stage, "LiteRedis.app")
 	if out, err := exec.Command("ditto", srcBundle, stagedBundle).CombinedOutput(); err != nil {
-		_ = os.RemoveAll(stagedBundle)
 		return "", false, fmt.Errorf("复制新版本失败: %s", strings.TrimSpace(string(out)))
 	}
-	detach()
-
+	bin, err := os.Stat(filepath.Join(stagedBundle, "Contents", "MacOS", "LiteRedis"))
+	if err != nil || !bin.Mode().IsRegular() || bin.Mode().Perm()&0111 == 0 || bin.Size() == 0 {
+		return "", false, fmt.Errorf("更新包缺少可执行的 LiteRedis 程序")
+	}
 	script := buildApplyScript(os.Getpid(), bundle, stagedBundle, true)
-	if err := runDetachedShell(script); err != nil {
-		_ = os.RemoveAll(stagedBundle)
+	if err := launch(script); err != nil {
 		return "", false, err
 	}
+	handedOff = true
 	return "更新已就绪，应用正在重启", true, nil
 }
 
@@ -80,22 +82,23 @@ func buildApplyScript(pid int, target, staged string, relaunch bool) string {
 pid=%d
 target=%s
 staged=%s
+workdir=%s
+backup="$staged.old"
 if [ "$pid" -gt 0 ]; then
   while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 fi
-rm -rf "$target.old"
-if mv "$target" "$target.old" 2>/dev/null; then
-  if ! mv "$staged" "$target"; then
-    mv "$target.old" "$target"
-    rm -rf "$staged"
-    exit 1
-  fi
-  rm -rf "$target.old"
-else
-  # Never delete the original if it could not be backed up.
+# Only touch this attempt's private staging directory. If rollback itself
+# fails, preserve the original bundle in it for recovery.
+trap 'rm -rf "$staged"; rmdir "$workdir" 2>/dev/null || :' EXIT
+if [ ! -d "$staged" ] || [ -e "$backup" ] || ! mv "$target" "$backup"; then
   exit 1
 fi
-`+launch, pid, shellQuote(target), shellQuote(staged))
+if ! mv "$staged" "$target"; then
+  mv "$backup" "$target"
+  exit 1
+fi
+rm -rf "$backup"
+`+launch, pid, shellQuote(target), shellQuote(staged), shellQuote(filepath.Dir(staged)))
 }
 
 // currentAppBundle 从当前可执行文件反推出 .app 路径
@@ -129,14 +132,4 @@ func findAppBundle(root string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("更新包中没有找到 .app")
-}
-
-func ensureWritableDir(dir string) error {
-	file, err := os.CreateTemp(dir, ".literedis-write-test-*")
-	if err != nil {
-		return fmt.Errorf("安装目录不可写（%s），请把应用移动到「应用程序」后重试", dir)
-	}
-	name := file.Name()
-	file.Close()
-	return os.Remove(name)
 }

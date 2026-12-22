@@ -45,9 +45,13 @@ LiteRedis 是一款运行在 macOS、Windows 和 Linux 上的 Redis 桌面客户
 
 首次打开若被系统拦截，请核对下载来源和发布页的 `SHA256SUMS`。确认可信后，macOS 可在「系统设置 → 隐私与安全性」查看打开选项，Windows 可在 SmartScreen 中查看「更多信息」。后续在设置中点击版本号检查更新。
 
+**自动升级**：更新包和校验文件下载到 `~/.literedis/updates/`（Windows 为 `%USERPROFILE%\.literedis\updates\`）。为支持跨盘更新，替换时会在程序所在目录短暂暂存文件。升级成功后自动清理本次下载和旧版程序；选择暂缓重启时，请保留更新所需的文件。
+
 **首次连接**：选择单机或 Cluster，填写地址和认证信息。单机可切换 DB，Cluster 仅用 DB 0。支持 ACL、TLS，以及 SSH 隧道或 HTTP/SOCKS5 代理。连接失败时可运行分阶段诊断。使用 AnotherRedisDesktopManager 或 Tiny RDM 的用户可以在设置中预览并导入 `.ano` 或 `.zip` 连接配置。
 
-**本地配置**：同一 Windows 用户的安装版和便携版可同时运行，共享连接、SSH 账号和设置，各自保留当前 DB 和编辑草稿。保存的 Redis、SSH 和代理凭据以明文存放在用户配置目录中，请勿将配置文件提交到仓库或公开分享。
+**本地配置**：`~/.literedis/config/`（Windows 为 `%USERPROFILE%\.literedis\config\`）保存连接、SSH 账号、设置、更新日志查看记录、窗口位置、SSH 主机指纹和本地 API 令牌。调试日志在 `~/.literedis/logs/`。同一 Windows 用户的安装版和便携版可同时运行，共享配置，各自保留当前 DB 和编辑草稿。
+
+**首次迁移**：先退出旧版，再启动新版。程序仅复制新目录缺少的文件，原件留作备份。旧目录为 macOS 的 `~/Library/Application Support/LiteRedis/`、Windows 的 `%APPDATA%\LiteRedis\`、Linux 的 `$XDG_CONFIG_HOME/LiteRedis/`（默认 `~/.config/LiteRedis/`）。迁移完成后只读写新目录；若安装版和便携版都在使用，请一起升级。SSH 私钥继续引用原路径。新旧配置可能包含明文凭据，请勿公开分享。
 
 ## 从源码运行
 

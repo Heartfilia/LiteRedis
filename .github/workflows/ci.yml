@@ -22,6 +22,9 @@ jobs:
         shell: pwsh
         run: |
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'literedis-config'
+          $env:GOPATH = go env GOPATH
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'literedis-home'
+          $null = New-Item -ItemType Directory -Force -Path $env:USERPROFILE
           go test -count=1 -timeout 120s -v -run '^TestShared' ./backend/config
 
       # Release runs these tests after building the Windows packages. On main,
@@ -39,12 +42,14 @@ jobs:
           npm ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
-      - name: Verify installed path detection and portable update handoff
+      - name: Verify two app sessions, installed path detection and portable update handoff
         if: github.ref_type == 'branch'
         shell: pwsh
         run: |
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'literedis-config'
-          go test -v -count=1 -timeout 90s -run '^TestWindows' .
+          $env:GOPATH = go env GOPATH
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'literedis-home'
+          go test -v -count=1 -timeout 120s -run '^TestWindows|^TestSharedAppSessions$|^TestUpdateWorkspace' .
 
   test:
     name: Vet and test

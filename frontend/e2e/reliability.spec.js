@@ -582,6 +582,60 @@ test('Console unknown write retains command while read-only verification remains
   await expect.poll(() => page.evaluate(() => window.__commands.length)).toBe(2)
 })
 
+for (const type of ['list', 'zset']) {
+  test(`${type} inline edits never write on blur, cancelled refresh or row cancel`, async ({ page }) => {
+    const list = type === 'list'
+    await openValue(page, { type, list_val: ['original'], zset_val: [{ member: 'one', score: 1 }], total_count: 1 })
+    await page.evaluate(() => {
+      window.__rowWrites = []
+      window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
+        if (method === 'LSet' || method === 'ZAdd') return async (...args) => {
+          window.__rowWrites.push([method, ...args]); return { success: true }
+        }
+        return target[method]
+      } })
+    })
+    const editor = page.locator(`.${type}-editor`)
+    const begin = () => list ? editor.locator('.item-val').dblclick() : editor.locator('.score-text').click()
+    const input = editor.locator(list ? '.list-item input' : '.score-cell input')
+    await begin()
+    await input.fill('42')
+    await page.keyboard.press('Meta+r')
+    await page.locator('.confirmation-cancel').click()
+    await expect(input).toHaveValue('42')
+    await editor.locator('.btn-confirm-no').click()
+    await expect(input).toHaveCount(0)
+    expect(await page.evaluate(() => window.__rowWrites)).toEqual([])
+    await begin()
+    await input.fill('43')
+    await editor.locator('.btn-confirm-yes').click()
+    await expect(input).toHaveCount(0)
+    expect(await page.evaluate(() => window.__rowWrites)).toEqual([
+      [list ? 'LSet' : 'ZAdd', 'conn-dev', expect.any(String), list ? 0 : 'one', list ? '43' : 43],
+    ])
+  })
+}
+
+test('read-only sync locks an open Set modal without clearing the draft or issuing writes', async ({ page }) => {
+  await openValue(page, { type: 'set', set_val: ['one'], total_count: 1 })
+  await page.locator('.set-editor .set-item').getByRole('button', { name: '编辑' }).click()
+  await page.locator('.expand-textarea').fill('unsaved member')
+  await page.evaluate(() => {
+    window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
+      if (method === 'ListConnections') return async () => (await target.ListConnections()).map(c => ({ ...c, read_only: true, updated_at: 'v2' }))
+      if (method === 'RenameSetMember') return async (...args) => { window.__writes.push(args); return { success: true } }
+      return target[method]
+    } })
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(page.locator('.btn-save-modal')).toBeDisabled()
+  await expect(page.locator('.expand-textarea')).toHaveAttribute('readonly', '')
+  await page.locator('.btn-close-modal').click()
+  await page.locator('.confirmation-cancel').click()
+  await expect(page.locator('.expand-textarea')).toHaveValue('unsaved member')
+  expect(await page.evaluate(() => window.__writes)).toEqual([])
+})
+
 test('List inline save failure preserves the editable draft', async ({ page }) => {
   await openValue(page, { type: 'list', list_val: ['original'], total_count: 1 })
   await page.evaluate(() => {

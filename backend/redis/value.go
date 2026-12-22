@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"weak"
 
 	"LiteRedis/backend/config"
 
@@ -101,6 +102,7 @@ const (
 )
 
 type listChunk struct {
+	owner     any
 	start     int64
 	items     []string
 	fetchedAt time.Time
@@ -133,15 +135,29 @@ func InvalidateConnectionListChunks(connID string) {
 	}
 }
 
+// A profile and DB can be reused after reconnecting to a different server.
+// Weak identities distinguish client lifetimes, including late old reads,
+// without keeping a closed pool (and its credentials) alive in the cache.
+func listClientIdentity(client redis.UniversalClient) any {
+	switch c := client.(type) {
+	case *redis.Client:
+		return weak.Make(c)
+	case *redis.ClusterClient:
+		return weak.Make(c)
+	default:
+		return nil
+	}
+}
+
 // peekListChunk 命中未过期的缓存块时直接返回切片
-func peekListChunk(scope, key string, offset, count int64) ([]string, bool) {
+func peekListChunk(client redis.UniversalClient, scope, key string, offset, count int64) ([]string, bool) {
 	if scope == "" || offset <= 0 || count <= 0 {
 		return nil, false
 	}
 	listChunkCache.Lock()
 	entry, ok := listChunkCache.entries[scope+"\x00"+key]
 	listChunkCache.Unlock()
-	if !ok || time.Since(entry.fetchedAt) >= listChunkTTL {
+	if !ok || entry.owner != listClientIdentity(client) || time.Since(entry.fetchedAt) >= listChunkTTL {
 		return nil, false
 	}
 	if offset < entry.start || offset+count > entry.start+int64(len(entry.items)) {
@@ -152,8 +168,9 @@ func peekListChunk(scope, key string, offset, count int64) ([]string, bool) {
 }
 
 // storeListChunk 记录一块列表数据，超出上限时淘汰最早的一条
-func storeListChunk(scope, key string, offset int64, items []string) {
-	if scope == "" {
+func storeListChunk(client redis.UniversalClient, scope, key string, offset int64, items []string) {
+	owner := listClientIdentity(client)
+	if scope == "" || owner == nil {
 		return
 	}
 	listChunkCache.Lock()
@@ -170,7 +187,7 @@ func storeListChunk(scope, key string, offset int64, items []string) {
 			delete(listChunkCache.entries, oldestKey)
 		}
 	}
-	listChunkCache.entries[scope+"\x00"+key] = listChunk{start: offset, items: items, fetchedAt: time.Now()}
+	listChunkCache.entries[scope+"\x00"+key] = listChunk{owner: owner, start: offset, items: items, fetchedAt: time.Now()}
 }
 
 // readListWindow 返回 offset 起 count 条；命中缓存直接返回，否则整块读取后缓存。
@@ -179,7 +196,7 @@ func readListWindow(ctx context.Context, client redis.UniversalClient, scope, ke
 	if count <= 0 {
 		count = 20
 	}
-	if items, ok := peekListChunk(scope, key, offset, count); ok {
+	if items, ok := peekListChunk(client, scope, key, offset, count); ok {
 		return items, nil
 	}
 	size := int64(listChunkSize)
@@ -190,7 +207,7 @@ func readListWindow(ctx context.Context, client redis.UniversalClient, scope, ke
 	if err != nil && err != redis.Nil {
 		return nil, err
 	}
-	storeListChunk(scope, key, offset, items)
+	storeListChunk(client, scope, key, offset, items)
 	if int64(len(items)) > count {
 		return items[:count], nil
 	}

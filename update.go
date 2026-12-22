@@ -401,15 +401,16 @@ func (a *App) StartUpdate() UpdateResult {
 		return UpdateResult{Success: false, Message: "发布版本缺少 SHA256SUMS，已拒绝自动安装", ReleaseURL: release.HTMLURL}
 	}
 
-	_ = cleanupStaleUpdateDirs(os.TempDir(), time.Now().Add(-updateTempMaxAge))
-	saveDir, err := os.MkdirTemp("", updateTempPrefix+"*")
+	cleanupUpdateCache()
+	saveDir, lease, err := newUpdateWorkspace()
 	if err != nil {
 		return UpdateResult{Success: false, Message: err.Error(), ReleaseURL: release.HTMLURL}
 	}
 	cleanup := true
 	defer func() {
+		_ = lease.Close()
 		if cleanup {
-			_ = os.RemoveAll(saveDir)
+			_ = removeUpdateFiles(saveDir)
 		}
 	}()
 
@@ -418,7 +419,7 @@ func (a *App) StartUpdate() UpdateResult {
 	if err := downloadFileWithProgress(a.ctx, asset.BrowserDownloadURL, targetPath, asset.Size, emit); err != nil {
 		return UpdateResult{Success: false, Message: err.Error(), ReleaseURL: release.HTMLURL, AssetName: asset.Name}
 	}
-	checksumPath := filepath.Join(saveDir, checksumAsset.Name)
+	checksumPath := filepath.Join(saveDir, "SHA256SUMS")
 	if err := downloadFile(a.ctx, checksumAsset.BrowserDownloadURL, checksumPath); err != nil {
 		return UpdateResult{Success: false, Message: "校验文件下载失败: " + err.Error(), ReleaseURL: release.HTMLURL, AssetName: asset.Name}
 	}
@@ -980,39 +981,6 @@ func extractTarGzBinary(archivePath, memberName, dst string) error {
 		return out.Close()
 	}
 	return fmt.Errorf("压缩包中未找到 %s", memberName)
-}
-
-func cleanupStaleUpdateDirs(root string, cutoff time.Time) error {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return err
-	}
-	var firstErr error
-	for _, entry := range entries {
-		if !entry.IsDir() || (!strings.HasPrefix(entry.Name(), updateTempPrefix) && !strings.HasPrefix(entry.Name(), "litetredis-update-")) {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if !info.ModTime().Before(cutoff) {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-func scheduleUpdateCleanup(path string, delay time.Duration) {
-	time.AfterFunc(delay, func() {
-		_ = os.RemoveAll(path)
-	})
 }
 
 func openInstaller(path string) error {

@@ -70,7 +70,7 @@ func TestSSHProfileCRUDReferencesAndPortableExport(t *testing.T) {
 	if err != nil || conn.SSH == nil || conn.SSH.Password != profile.SSH.Password {
 		t.Fatalf("resolution=%+v %v", conn, err)
 	}
-	if err := DeleteSSHProfile(profile.ID); err == nil {
+	if err := DeleteSSHProfile(profile.ID, profile.UpdatedAt); err == nil {
 		t.Fatal("deleted referenced account")
 	}
 	profile.SSH.Password = " new password "
@@ -116,7 +116,7 @@ func TestSSHProfileCRUDReferencesAndPortableExport(t *testing.T) {
 	if _, err := SaveConnection(conn); err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteSSHProfile(profile.ID); err != nil {
+	if err := DeleteSSHProfile(profile.ID, profile.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	profiles, _ = ListSSHProfiles()
@@ -145,7 +145,7 @@ func TestSSHProfileValidationAndCorruptStore(t *testing.T) {
 	if _, err := SaveSSHProfile(profile); err == nil {
 		t.Fatal("corrupt store accepted")
 	}
-	if err := DeleteSSHProfile(profile.ID); err == nil {
+	if err := DeleteSSHProfile(profile.ID, profile.UpdatedAt); err == nil {
 		t.Fatal("corrupt store deletion accepted")
 	}
 	data, _ := os.ReadFile(path)

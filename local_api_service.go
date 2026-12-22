@@ -63,7 +63,7 @@ func (q localAPIQuery) Scan(connID, pattern string, count int64, cursor uint64) 
 
 // Value 与界面里的读取同源，只是允许 API 指定每页条数
 func (q localAPIQuery) Value(connID, key, keyType, zsetSort, streamStart string, cursor uint64, offset int, count int64) (any, error) {
-	client, err := q.app.manager.GetClient(connID)
+	client, db, err := q.app.manager.GetClientAndDB(connID)
 	if err != nil {
 		return nil, err
 	}
@@ -80,10 +80,6 @@ func (q localAPIQuery) Value(connID, key, keyType, zsetSort, streamStart string,
 	}
 	ctx, cancel := context.WithTimeout(q.app.ctx, 20*time.Second)
 	defer cancel()
-	_, db, err := q.app.manager.GetConnectionState(connID)
-	if err != nil {
-		return nil, err
-	}
 	scope := connID + "|" + strconv.Itoa(db)
 	return redisbackend.GetValue(ctx, client, key, settings, cursor, offset, zsetSort, streamStart, scope, keyType)
 }

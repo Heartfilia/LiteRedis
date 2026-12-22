@@ -2,7 +2,7 @@
   <div class="set-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
     <div class="toolbar">
-      <button class="btn-add" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
+      <button class="btn-add" :disabled="readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
         <input
           v-model="searchQuery"
@@ -45,8 +45,8 @@
       </span>
     </div>
     <div v-if="showAdd" class="add-row">
-      <input v-model="newMember" class="add-row-input" placeholder="member" @keydown.enter="addMember" />
-      <button class="add-row-btn add-row-btn-primary" @click="addMember">{{ t('keyEditor.add') }}</button>
+      <input v-model="newMember" class="add-row-input" :readonly="readOnly" placeholder="member" @keydown.enter="addMember" />
+      <button class="add-row-btn add-row-btn-primary" :disabled="readOnly || writeSaving" @click="addMember">{{ t('keyEditor.add') }}</button>
       <button class="add-row-btn" @click="showAdd = false">{{ t('keyEditor.cancel') }}</button>
     </div>
 
@@ -69,6 +69,7 @@
           <button class="btn-tiny" :class="{ copied: copiedMember === m + idx }" @click="copyMember(m, idx)">{{ copiedMember === m + idx ? '✓' : t('keyEditor.copy') }}</button>
           <button class="btn-tiny" @click="openEdit(idx, m, $event)">{{ t('keyEditor.edit') }}</button>
           <InlineDeleteConfirm
+            v-if="!readOnly"
             :label="t('keyEditor.delete')"
             :confirm-text="t('keyEditor.confirmDelete')"
             :reset-token="`${props.keyValue?.key || ''}:${m}:${idx}`"
@@ -141,6 +142,7 @@ import './editorShared.css'
 const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
+const readOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
 const requestGuard = createRequestGuard(() => ({
@@ -556,7 +558,7 @@ function openEdit(idx, val, event) {
 
 async function saveFromModal(newVal) {
   const oldMember = editModalMember.value
-  if (!oldMember) return
+  if (!oldMember || readOnly.value || expandSaving.value) return
   const request = requestGuard.begin(`write:rename:${oldMember}`)
   expandSaving.value = true
   try {
@@ -587,7 +589,7 @@ async function copyMember(m, idx) {
 }
 
 async function addMember() {
-  if (!newMember.value.trim() || writeSaving.value) return
+  if (!newMember.value.trim() || writeSaving.value || readOnly.value) return
   writeSaving.value = true
   const member = newMember.value
   const request = requestGuard.begin('write:add')
@@ -614,6 +616,7 @@ async function addMember() {
 }
 
 async function removeMember(m) {
+  if (readOnly.value) return
   const request = requestGuard.begin(`write:remove:${m}`)
   try {
     const result = await sRem(request.context.connID, request.context.key, m)

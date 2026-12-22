@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,9 +66,15 @@ type Info struct {
 }
 
 func NewServer(registry *KeyRegistry) *Server {
+	token, err := loadPersistedToken()
+	var lastErr string
+	if err != nil {
+		lastErr = err.Error()
+	}
 	return &Server{
 		registry: registry,
-		token:    loadPersistedToken(),
+		token:    token,
+		lastErr:  lastErr,
 		slots:    make(chan struct{}, maxConcurrentRequests),
 	}
 }
@@ -103,25 +108,61 @@ func (s *Server) Token() string {
 
 // RegenerateToken 换发 token（旧 token 立即失效）并持久化，重启后保持不变
 func (s *Server) RegenerateToken() error {
+	path, err := tokenPath()
+	if err != nil {
+		return err
+	}
 	token, err := generateToken()
 	if err != nil {
 		return err
 	}
 	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	if err := config.AtomicWriteFile(path, []byte(token+"\n"), 0600); err != nil {
+		return err
+	}
 	s.token = token
-	s.tokenMu.Unlock()
-	persistToken(token)
+	return nil
+}
+
+// A failed migration is not a first run. Never replace an unreadable token
+// or one created by another instance while this window was starting.
+func (s *Server) ensureToken() error {
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	if s.token != "" {
+		return nil
+	}
+	path, err := tokenPath()
+	if err != nil {
+		return err
+	}
+	token, err := generateToken()
+	if err != nil {
+		return err
+	}
+	if err := config.CreateTokenIfMissing(path, token); err != nil {
+		return err
+	}
+	token, err = loadPersistedToken()
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		return fmt.Errorf("local API token missing after creation")
+	}
+	s.token = token
 	return nil
 }
 
 // Start 启动服务。已在运行时先停止旧实例。
 func (s *Server) Start(port int) error {
 	s.Stop()
-
-	if s.Token() == "" {
-		if err := s.RegenerateToken(); err != nil {
-			return fmt.Errorf("generate token: %w", err)
-		}
+	if err := s.ensureToken(); err != nil {
+		s.mu.Lock()
+		s.lastErr = err.Error()
+		s.mu.Unlock()
+		return fmt.Errorf("local API token: %w", err)
 	}
 
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -212,49 +253,37 @@ func (s *Server) Apply(settings config.AppSettings) error {
 	return s.Start(config.EffectiveLocalAPIPort(settings.LocalAPIPort))
 }
 
-var (
-	defaultTokenFilePath string
-	tokenFilePath        string
-)
+var tokenFilePath string
 
-func init() {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = os.TempDir()
+func tokenPath() (string, error) {
+	if tokenFilePath != "" {
+		return tokenFilePath, nil
 	}
-	_ = os.MkdirAll(filepath.Join(dir, "LiteRedis"), 0700)
-	defaultTokenFilePath = filepath.Join(dir, "LiteRedis", "api_token")
-	tokenFilePath = defaultTokenFilePath
+	return config.APITokenPath()
 }
 
 // setTokenFilePathForTest 供测试注入临时路径；传空恢复默认
 func setTokenFilePathForTest(path string) {
-	if path == "" {
-		path = defaultTokenFilePath
-	}
 	tokenFilePath = path
 }
 
-func loadPersistedToken() string {
-	data, err := os.ReadFile(tokenFilePath)
+func loadPersistedToken() (string, error) {
+	path, err := tokenPath()
 	if err != nil {
-		return ""
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
 	}
 	token := strings.TrimSpace(string(data))
-	// 基本合法性：64 位 hex
-	if len(token) != 32 {
-		return ""
+	if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
+		return "", fmt.Errorf("invalid local API token in %s", path)
 	}
-	for _, c := range token {
-		if !strings.ContainsRune("0123456789abcdef", c) {
-			return ""
-		}
-	}
-	return token
-}
-
-func persistToken(token string) {
-	_ = config.AtomicWriteFile(tokenFilePath, []byte(token+"\n"), 0600)
+	return token, nil
 }
 
 func generateToken() (string, error) {

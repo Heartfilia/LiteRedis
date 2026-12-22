@@ -2,7 +2,7 @@
   <div class="list-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
     <div class="toolbar">
-      <button class="btn-add" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addElement')" @click="showAdd = !showAdd">+</button>
+      <button class="btn-add" :disabled="editingIdx >= 0 || readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addElement')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
         <input
           v-model="searchQuery"
@@ -10,7 +10,7 @@
           :placeholder="t('keyEditor.searchElement')"
           @keydown.enter="executeSearch"
         />
-        <button class="btn-search icon-search-btn" :disabled="isSearching" :title="t('keyTree.searchBtn')" @click="executeSearch">
+        <button class="btn-search icon-search-btn" :disabled="isSearching || editingIdx >= 0" :title="t('keyTree.searchBtn')" @click="executeSearch">
           <span v-if="isSearching">…</span>
           <svg v-else viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
             <circle cx="11" cy="11" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8" />
@@ -63,9 +63,9 @@
         <input
           v-else
           v-model="editValue"
-          @blur="saveEdit(displayOriginalIndices[idx])"
-          @keydown.enter="saveEdit(displayOriginalIndices[idx])"
-          @keydown.esc="editingIdx = -1"
+          :disabled="writeSaving" :readonly="readOnly"
+          @keydown.enter.prevent="!$event.isComposing && saveEdit(displayOriginalIndices[idx])"
+          @keydown.esc.stop="cancelEdit()"
         />
         <div class="item-actions">
           <template v-if="editingIdx < 0 || editingIdx !== displayOriginalIndices[idx]">
@@ -80,8 +80,8 @@
             />
           </template>
           <template v-else>
-            <button class="btn-tiny btn-confirm-yes" @click="saveEdit(displayOriginalIndices[idx])">✅</button>
-            <button class="btn-tiny btn-confirm-no" @click="cancelEdit()">❌</button>
+            <button class="btn-tiny btn-confirm-yes" :title="t('keyEditor.save')" :disabled="writeSaving || readOnly" @click="saveEdit(displayOriginalIndices[idx])">✅</button>
+            <button class="btn-tiny btn-confirm-no" :title="t('keyEditor.cancel')" :disabled="writeSaving" @click="cancelEdit()">❌</button>
           </template>
         </div>
       </div>
@@ -150,6 +150,7 @@ import './editorShared.css'
 const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
+const readOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
 const settingsStore = useSettingsStore()
 const { t, lang } = useI18n()
 const requestGuard = createRequestGuard(() => ({
@@ -206,8 +207,8 @@ const isSearching   = ref(false)
 const sortOrder = ref('none')
 const sortIcon = computed(() => ({ none: '⇅', asc: '↑', desc: '↓' })[sortOrder.value])
 function cycleSortOrder() {
+  if (editingIdx.value >= 0) return
   sortOrder.value = { none: 'desc', desc: 'asc', asc: 'none' }[sortOrder.value]
-  editingIdx.value = -1  // 切换排序时取消编辑
 }
 
 // expand modal
@@ -413,7 +414,7 @@ function addLocalItem(val, direction = pushDir.value) {
 }
 
 async function executeSearch() {
-  if (writeSaving.value || valueLoading.value) return
+  if (editingIdx.value >= 0 || writeSaving.value || valueLoading.value) return
   const pattern = searchQuery.value.trim()
   if (!pattern) { clearSearch(); return }
   const request = requestGuard.begin('search')
@@ -457,14 +458,14 @@ function clearSearch() {
 }
 
 function startEdit(idx, val) {
-  if (idx === -1 || writeSaving.value) return   // 搜索/排序模式下不可编辑
+  if (idx === -1 || editingIdx.value >= 0 || writeSaving.value || readOnly.value) return
   editingIdx.value = idx
   editValue.value = val
 }
-function cancelEdit() { editingIdx.value = -1 }
+function cancelEdit() { if (!writeSaving.value) editingIdx.value = -1 }
 
 function openEdit(idx, val, event) {
-  if (idx === -1 || writeSaving.value) return
+  if (idx === -1 || editingIdx.value >= 0 || writeSaving.value) return
   expandAnchor.value = anchorRect(event)
   expandTitle.value = `item[${idx + 1}]`
   expandContent.value = val
@@ -475,7 +476,7 @@ function openEdit(idx, val, event) {
 
 async function saveFromModal(newVal) {
   const idx = editModalIdx.value
-  if (idx === -1) return
+  if (idx === -1 || readOnly.value || expandSaving.value) return
   const request = requestGuard.begin(`write:modal:${idx}`)
   expandSaving.value = true
   try {
@@ -506,7 +507,7 @@ async function copyItem(item, idx) {
 }
 
 async function saveEdit(idx) {
-  if (editingIdx.value !== idx || idx === -1 || writeSaving.value) return
+  if (editingIdx.value !== idx || idx === -1 || writeSaving.value || readOnly.value) return
   const nextValue = editValue.value
   const request = requestGuard.begin(`write:item:${idx}`)
   writeSaving.value = true
@@ -562,7 +563,7 @@ async function removeItem(val, origIdx) {
 }
 
 async function addItem() {
-  if (!newValue.value.trim() || writeSaving.value || valueLoading.value) return
+  if (!newValue.value.trim() || writeSaving.value || valueLoading.value || editingIdx.value >= 0 || readOnly.value) return
   writeSaving.value = true
   const value = newValue.value
   const direction = pushDir.value

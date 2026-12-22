@@ -24,6 +24,23 @@ var windowsUpdateScript string
 
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\LiteRedisLiteRedis`
 
+// Both the downloader and the PowerShell helper keep a shared handle until
+// handoff. An exclusive open succeeds only when neither is using the package.
+func openUpdateLease(path string, create bool) (*os.File, error) {
+	if create {
+		return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
 func isWindowsInstallation() (bool, error) {
 	exe, err := os.Executable()
 	if err != nil {

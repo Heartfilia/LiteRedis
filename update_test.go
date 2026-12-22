@@ -137,12 +137,17 @@ func TestDownloadFileWithTimeout(t *testing.T) {
 
 func TestCleanupStaleUpdateDirs(t *testing.T) {
 	root := t.TempDir()
-	oldCurrent := filepath.Join(root, updateTempPrefix+"old")
-	oldLegacy := filepath.Join(root, "litetredis-update-old")
-	recent := filepath.Join(root, updateTempPrefix+"recent")
-	unrelated := filepath.Join(root, "other-old")
+	oldCurrent := filepath.Join(root, updateTempPrefix+"100")
+	oldLegacy := filepath.Join(root, "litetredis-update-200")
+	recent := filepath.Join(root, updateTempPrefix+"300")
+	unrelated := filepath.Join(root, updateTempPrefix+"user-backup")
 	for _, path := range []string{oldCurrent, oldLegacy, recent, unrelated} {
 		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{oldCurrent, oldLegacy, recent, unrelated} {
+		if err := os.WriteFile(filepath.Join(path, windowsPortable), []byte("package"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,7 +168,7 @@ func TestCleanupStaleUpdateDirs(t *testing.T) {
 		}
 	}
 	for _, path := range []string{recent, unrelated} {
-		if _, err := os.Stat(path); err != nil {
+		if _, err := os.Stat(filepath.Join(path, windowsPortable)); err != nil {
 			t.Fatalf("directory was removed unexpectedly: %s: %v", path, err)
 		}
 	}

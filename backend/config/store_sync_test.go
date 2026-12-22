@@ -31,8 +31,14 @@ func TestSharedConnectionRejectsOldForms(t *testing.T) {
 	if err := ReorderConnections([]ConnectionOrderItem{{ID: first.ID, UpdatedAt: first.UpdatedAt}}); err != errStaleConfig {
 		t.Fatalf("old reorder: %v", err)
 	}
-	if err := DeleteConnection(first.ID); err != nil {
+	if err := DeleteConnection(first.ID, first.UpdatedAt); err != errStaleConfig {
+		t.Fatalf("old delete: %v", err)
+	}
+	if err := DeleteConnection(next.ID, next.UpdatedAt); err != nil {
 		t.Fatal(err)
+	}
+	if err := DeleteConnection(next.ID, next.UpdatedAt); err != errStaleConfig {
+		t.Fatalf("already deleted: %v", err)
 	}
 	if _, err := SaveConnection(next); err != errStaleConfig {
 		t.Fatalf("deleted connection: %v", err)
@@ -43,7 +49,7 @@ func TestSharedConnectionRejectsOldForms(t *testing.T) {
 }
 
 // Launch the same config package from two application directories. Keep the
-// normal init()/UserConfigDir path in each child, including APPDATA on Windows.
+// normal home and legacy config paths in each child, including USERPROFILE on Windows.
 func TestSharedStoreTwoInstances(t *testing.T) {
 	if role := os.Getenv("LITEREDIS_STORE_INSTANCE"); role != "" {
 		in := bufio.NewScanner(os.Stdin)
@@ -53,6 +59,7 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 				t.Fatal("parent disconnected")
 			}
 		}
+		barrier("ready")
 		barrier(ConfigPath())
 		if role == "holder" {
 			if _, _, err := beginStoreUpdate(); err != nil {
@@ -66,6 +73,15 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 			t.Fatalf("initial records: %d, %v", len(list), err)
 		}
 		barrier("loaded")
+		version := "v0.9.0"
+		if role == "portable" {
+			version = "0.9.0"
+		}
+		first, err := MarkVersionSeen(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		barrier(fmt.Sprint(first))
 		if _, err := SaveConnection(ConnectionConfig{Name: role, Host: "localhost"}); err != nil {
 			t.Fatal(err)
 		}
@@ -77,6 +93,9 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 		barrier(fmt.Sprint(err == nil))
 		if _, err := SaveConnection(list[1]); err != errStaleConfig {
 			t.Fatalf("stale save after deletion: %v", err)
+		}
+		if err := DeleteConnection(list[0].ID, list[0].UpdatedAt); err != errStaleConfig {
+			t.Fatalf("stale delete after concurrent edit: %v", err)
 		}
 		return
 	}
@@ -108,7 +127,7 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 		t.Cleanup(cancel)
 		cmd := exec.CommandContext(ctx, binary, "-test.run=^TestSharedStoreTwoInstances$")
 		cmd.Dir, cmd.Stderr = dir, os.Stderr
-		cmd.Env = append(os.Environ(), "HOME="+root, "APPDATA="+root, "XDG_CONFIG_HOME="+root, "LITEREDIS_STORE_INSTANCE="+role)
+		cmd.Env = append(os.Environ(), "HOME="+root, "USERPROFILE="+root, "APPDATA="+root, "XDG_CONFIG_HOME="+root, "LITEREDIS_STORE_INSTANCE="+role)
 		in, err := cmd.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -139,14 +158,22 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, b := start("installed"), start("portable")
-	path := receive(a)
-	if path != receive(b) || !strings.HasPrefix(path, root+string(os.PathSeparator)) || filepath.Base(path) != "connections.json" {
-		t.Fatalf("not using the same isolated store: %s", path)
+	// Start with a real legacy store and two processes crossing the first
+	// read barrier together. Both must see the migrated source, not defaults.
+	t.Setenv("HOME", root)
+	t.Setenv("USERPROFILE", root)
+	t.Setenv("APPDATA", root)
+	t.Setenv("XDG_CONFIG_HOME", root)
+	legacy, err := os.UserConfigDir()
+	if err != nil || !strings.HasPrefix(legacy+string(os.PathSeparator), root+string(os.PathSeparator)) {
+		t.Fatal("legacy path not isolated", err)
 	}
 	old := configPath
-	configPath = path
+	configPath = filepath.Join(legacy, "LiteRedis", "connections.json")
 	t.Cleanup(func() { configPath = old })
+	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := SaveConnection(ConnectionConfig{Name: "shared"}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +181,18 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	legacyFile := configPath
+	a, b := start("installed"), start("portable")
+	if receive(a) != "ready" || receive(b) != "ready" {
+		t.Fatal("migration processes did not start")
+	}
+	resume(a)
+	resume(b)
+	path := receive(a)
+	if path != receive(b) || path != filepath.Join(root, ".literedis", "config", "connections.json") {
+		t.Fatalf("not using the same isolated store: %s", path)
+	}
+	configPath = path
 	resume(a)
 	resume(b)
 	if receive(a) != "loaded" || receive(b) != "loaded" {
@@ -163,9 +202,15 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 	resume(b)
 	left, right := receive(a), receive(b)
 	if left+right != "truefalse" && left+right != "falsetrue" {
+		t.Fatalf("expected one automatic release dialog: %s / %s", left, right)
+	}
+	resume(a)
+	resume(b)
+	left, right = receive(a), receive(b)
+	if left+right != "truefalse" && left+right != "falsetrue" {
 		t.Fatalf("expected one winner: %s / %s", left, right)
 	}
-	if err := DeleteConnection(deleted.ID); err != nil {
+	if err := DeleteConnection(deleted.ID, deleted.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []instance{a, b} {
@@ -181,7 +226,16 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 	if err != nil || len(list) != 3 || !strings.HasSuffix(list[0].Name, "-edited") || list[1].Name == list[2].Name {
 		t.Fatalf("lost edit or revived deleted record: %+v, %v", list, err)
 	}
+	configPath = legacyFile
+	if original, err := ListConnections(); err != nil || len(original) != 2 || original[0].Name != "shared" {
+		t.Fatal("post-migration saves changed the legacy store", err)
+	}
+	configPath = path
 	holder := start("holder")
+	if receive(holder) != "ready" {
+		t.Fatal("lock holder did not start")
+	}
+	resume(holder)
 	if receive(holder) != path {
 		t.Fatal("different lock path")
 	}
@@ -207,11 +261,21 @@ func TestSharedSSHAndSettingsRejectOldForms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SaveSSHProfile(profile); err != nil {
+	updated, err := SaveSSHProfile(profile)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := DeleteSSHProfile(profile.ID, profile.UpdatedAt); err != errStaleConfig {
+		t.Fatalf("stale delete of SSH profile: %v", err)
 	}
 	if _, err := SaveSSHProfile(profile); err != errStaleConfig {
 		t.Fatalf("old SSH account: %v", err)
+	}
+	if err := DeleteSSHProfile(updated.ID, updated.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveSSHProfile(profile); err != errStaleConfig {
+		t.Fatalf("deleted SSH account: %v", err)
 	}
 	if err := AppendCommandHistory("PING"); err != nil {
 		t.Fatal(err)
@@ -234,6 +298,40 @@ func TestSharedSSHAndSettingsRejectOldForms(t *testing.T) {
 	}
 }
 
+func TestSharedTunnelChangeInvalidatesOnlyLinkedConnectionVersions(t *testing.T) {
+	useTestConfigPath(t)
+	profile, err := SaveSSHProfile(SSHProfile{Name: "jump", SSH: testSSHConfig()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := SaveConnection(ConnectionConfig{Name: "linked", SSHEnabled: true, SSHProfileID: profile.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := SaveConnection(ConnectionConfig{Name: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.Name = "renamed"
+	profile, err = SaveSSHProfile(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, err := GetConnection(linked.ID); err != nil || current == nil || !current.UpdatedAt.Equal(linked.UpdatedAt) {
+		t.Fatal("account rename invalidated unchanged tunnel")
+	}
+	profile.SSH.Host = "other.example.org"
+	if _, err := SaveSSHProfile(profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveConnection(linked); err != errStaleConfig {
+		t.Fatalf("accepted old tunnel snapshot: %v", err)
+	}
+	if _, err := SaveConnection(direct); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSharedStoreConcurrentProcesses(t *testing.T) {
 	const perProcess = 12
 	if os.Getenv("LITEREDIS_TEST_WRITER") == "child" {
@@ -248,7 +346,7 @@ func TestSharedStoreConcurrentProcesses(t *testing.T) {
 	path := useTestConfigPath(t)
 	dir := filepath.Dir(path)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSharedStoreConcurrentProcesses$")
-	cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+dir, "APPDATA="+dir,
+	cmd.Env = append(os.Environ(), "HOME="+dir, "USERPROFILE="+dir, "XDG_CONFIG_HOME="+dir, "APPDATA="+dir,
 		"LITEREDIS_TEST_WRITER=child", "LITEREDIS_TEST_STORE="+path)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {

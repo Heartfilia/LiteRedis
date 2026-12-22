@@ -134,8 +134,8 @@ async function activate(tab) {
     return
   }
   const result = await connectionsStore.connect(conn.id)
-  if (result && result.success === false && result.message !== 'connecting') return
-  await workspaceStore.setActiveConn(conn.id, conn.name, conn.db || 0)
+  if (!result?.success) return
+  await workspaceStore.setActiveConn(conn.id, conn.name, result.init_db ?? 0)
 }
 
 async function closeTab(id) {

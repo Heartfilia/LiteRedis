@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { listConnections, syncConnections, saveConnection, reorderConnections, deleteConnection, testConnection, connect, disconnect as disconnectAPI, pingConnection } from '../api/wails.js'
-import { configResult, disconnectMessage } from '../utils/configSync.js'
+import { configResult, disconnectMessage, endpointChanged } from '../utils/configSync.js'
 import { useWorkspaceStore } from './workspace.js'
 import { isConnectionErrorMessage, formatConnectionLostMessage } from '../utils/connection.js'
 import { useI18n } from '../i18n/index.js'
@@ -14,6 +14,7 @@ export const useConnectionsStore = defineStore('connections', {
     refreshQueue: null,
     connectedIds: new Set(),
     connectingIds: new Set(),
+    connectAttempts: new Map(),
     duplicatingIds: new Set(),
     heartbeatFailures: {},
     heartbeatTimer: null,
@@ -55,28 +56,30 @@ export const useConnectionsStore = defineStore('connections', {
       if (!silent) this.loading = true
       this.error = null
       try {
-        const latest = await listConnections() || []
+        const live = this.connections.filter(c => this.connectedIds.has(c.id) || this.connectingIds.has(c.id))
+        const previousDB = Object.fromEntries(live.map(c => [c.id, c.db ?? 0]))
+        const versions = Object.fromEntries(live.map(c => [c.id, c.updated_at || '']))
+        const snapshot = live.length ? await syncConnections(previousDB, versions) : { connections: await listConnections() }
+        const latest = snapshot.connections || []
+        const disconnected = new Set(snapshot.disconnected)
         const byID = new Map(latest.map(conn => [conn.id, conn]))
+        const workspace = useWorkspaceStore()
         const changed = this.connections.filter(conn => {
-          if (!this.connectedIds.has(conn.id) && !this.connectingIds.has(conn.id)) return false
           const next = byID.get(conn.id)
-          return !next || conn.updated_at !== next.updated_at || JSON.stringify(conn.ssh) !== JSON.stringify(next.ssh)
+          return disconnected.has(conn.id) || !next || conn.updated_at !== next.updated_at || JSON.stringify(conn.ssh) !== JSON.stringify(next.ssh)
         })
-        if (changed.length) {
-          const previousDB = Object.fromEntries(changed.map(conn => [conn.id, conn.db ?? 0]))
-          const disconnected = await syncConnections(previousDB) || []
-          const workspace = useWorkspaceStore()
-          for (const conn of changed) {
-            const next = byID.get(conn.id)
-            if (next && workspace.activeConnID === conn.id) workspace.activeConnName = next.name
-            if (!disconnected.includes(conn.id)) continue
-            this.connectedIds.delete(conn.id)
-            this.connectingIds.delete(conn.id)
-            delete this.heartbeatFailures[conn.id]
-            const message = disconnectMessage(conn.name, !next)
-            workspace.applyConnectionLostState(conn.id, message, true)
-            this.showGlobalToast(message, false)
-          }
+        for (const conn of changed) {
+          const next = byID.get(conn.id)
+          const active = workspace.activeConnID === conn.id
+          if (next && active) workspace.activeConnName = next.name
+          const offlineSnapshot = !Object.hasOwn(previousDB, conn.id) && (active || workspace.connStates[conn.id])
+          if (!disconnected.has(conn.id) && !(offlineSnapshot && endpointChanged(conn, next))) continue
+          this.connectedIds.delete(conn.id)
+          this.connectingIds.delete(conn.id)
+          delete this.heartbeatFailures[conn.id]
+          const message = disconnectMessage(conn.name, !next)
+          workspace.applyConnectionLostState(conn.id, message, true)
+          if (active || disconnected.has(conn.id)) this.showGlobalToast(message, false)
         }
         this.connections = latest
       } catch (e) {
@@ -202,9 +205,9 @@ export const useConnectionsStore = defineStore('connections', {
       return await this.reorder(payload)
     },
 
-    async remove(id) {
+    async remove({ id, updated_at }) {
       if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      const result = await deleteConnection(id)
+      const result = configResult(await deleteConnection(id, updated_at))
       if (result.success) {
         this.connectedIds.delete(id)
         this.connectingIds.delete(id)
@@ -246,6 +249,8 @@ export const useConnectionsStore = defineStore('connections', {
     // 连接是否处于保护模式（只读）
     isReadOnly(id) {
       if (!id) return false
+      const workspace = useWorkspaceStore()
+      if (workspace.activeConnID === id && workspace.activeConfigInvalidated) return true
       const conn = this.connections.find(item => item.id === id)
       if (!conn) return false
       return !!(conn.read_only ?? conn.readOnly)
@@ -272,40 +277,63 @@ export const useConnectionsStore = defineStore('connections', {
 
     async connect(id) {
       const workspace = useWorkspaceStore()
+      const config = this.connections.find(item => item.id === id)
+      if (!config) return { success: false, cancelled: true }
+      const version = config.updated_at
       if (workspace.activeConfigInvalidated && workspace.activeConnID === id && !await confirmDiscardEdits()) {
         return { success: false, cancelled: true }
       }
+      if (this.refreshQueue) await this.refreshQueue
+      if (!this.connections.some(c => c.id === id && c.updated_at === version)) return { success: false, cancelled: true }
       if (this.connectingIds.has(id)) {
         return { success: false, message: 'connecting' }
       }
+      const state = workspace.activeConnID === id ? workspace : workspace.connStates[id]
+      const db = !config.is_cluster && !state?.activeConfigInvalidated && Number.isInteger(state?.currentDB)
+        ? state.currentDB : -1
+      const attempt = Symbol(id)
+      this.connectAttempts.set(id, attempt)
+      const current = () => this.connectAttempts.get(id) === attempt && this.connectingIds.has(id)
       this.connectingIds.add(id)
       let timedOut = false
+      let timer
       try {
         // 前端兜底超时：防止 Go 的 Connect 在网络异常时永久卡住。
         // 超时后补一次 disconnect，回收后端可能仍会成功建立的孤儿连接
         //（Go 侧 Connect 不会因前端放弃而中止）。
         const result = await Promise.race([
-          connect(id),
+          connect(id, version, db),
           new Promise((_, reject) =>
-            setTimeout(() => {
+            timer = setTimeout(() => {
               timedOut = true
               reject(new Error('Connection timeout after 15 seconds'))
             }, 15000)
           ),
         ])
-        if (!this.connectingIds.has(id)) return { success: false, cancelled: true }
+        if (!current()) return { success: false, cancelled: true }
+        if (result.stale) {
+          this.connectingIds.delete(id)
+          await this.loadConnections(true)
+          this.showGlobalToast(disconnectMessage(config.name, !this.connections.some(c => c.id === id)), false)
+          return { success: false, cancelled: true }
+        }
         if (result.success) {
           this.connectedIds.add(id)
           this.heartbeatFailures = { ...this.heartbeatFailures, [id]: 0 }
         }
         return result
       } catch (e) {
+        if (!current()) return { success: false, cancelled: true }
         if (timedOut) {
           try { await disconnectAPI(id) } catch (_) { /* 尽力回收即可 */ }
         }
         return { success: false, message: e.message || String(e) }
       } finally {
-        this.connectingIds.delete(id)
+        clearTimeout(timer)
+        if (this.connectAttempts.get(id) === attempt) {
+          this.connectAttempts.delete(id)
+          this.connectingIds.delete(id)
+        }
       }
     },
 

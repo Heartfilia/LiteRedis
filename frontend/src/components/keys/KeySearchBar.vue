@@ -29,7 +29,7 @@
     </div>
     <div class="search-options">
       <label v-if="!clusterExactOnly" class="keep-label">
-        <input type="checkbox" v-model="keep" />
+        <input type="checkbox" v-model="workspaceStore.keepPrevSearch" />
         {{ t('keyTree.keepPrev') }}
       </label>
       <div v-else class="cluster-hint">
@@ -115,7 +115,6 @@ const settingsStore = useSettingsStore()
 const connectionsStore = useConnectionsStore()
 
 const pattern = ref('')
-const keep = ref(workspaceStore.keepPrevSearch)
 const loading = ref(false)
 const showHistory = ref(false)
 const activeIndex = ref(-1)
@@ -171,24 +170,12 @@ function handleViewportChange() {
   }
 }
 
-watch(keep, val => {
-  if (clusterExactOnly.value) {
-    workspaceStore.keepPrevSearch = true
-    return
-  }
-  workspaceStore.keepPrevSearch = val
-})
-
-watch(clusterExactOnly, (val) => {
-  if (val) {
-    keep.value = true
-    workspaceStore.keepPrevSearch = true
-  }
+watch([clusterExactOnly, () => workspaceStore.activeConnID], ([exact]) => {
+  if (exact) workspaceStore.keepPrevSearch = true
 }, { immediate: true })
 
 watch(() => workspaceStore.activeConnID, () => {
   pattern.value = ''
-  keep.value = clusterExactOnly.value ? true : workspaceStore.keepPrevSearch
   loading.value = false
   showHistory.value = false
   activeIndex.value = -1

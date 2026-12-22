@@ -45,9 +45,13 @@ Choose the file for your system on the [Releases page](https://github.com/Heartf
 
 If your OS blocks the first launch, verify the download source and check the file against `SHA256SUMS` on the release page. For trusted downloads, review **System Settings → Privacy & Security** on macOS or **More info** in Windows SmartScreen. To check for updates later, click the version number in Settings.
 
+**Automatic updates:** Packages and checksums download to `~/.literedis/updates/` (`%USERPROFILE%\.literedis\updates\` on Windows). The final replacement is staged beside the app to support installations on a different drive. Successful updates remove the previous app and downloaded files. If you defer the restart, keep the update files until you exit.
+
 **First connection:** Choose standalone or Cluster, then enter the address and credentials. Standalone connections support database switching. Cluster uses DB 0 only. LiteRedis supports ACLs, TLS, and either an SSH tunnel or an HTTP/SOCKS5 proxy. Run the connection diagnostics to see which step failed. You can also preview and import AnotherRedisDesktopManager `.ano` or Tiny RDM `.zip` connection profiles in Settings.
 
-**Local data:** The installed and portable Windows editions can run side by side under the same user account. They share connections, SSH profiles and settings, but keep separate database selections and drafts. Redis, SSH and proxy credentials are stored in plain text in your user configuration directory. Keep these files out of public shares and source control.
+**Local data:** `~/.literedis/config/` (`%USERPROFILE%\.literedis\config\` on Windows) holds connections, SSH profiles, settings, What’s New history, window state, SSH host fingerprints and the local API token. Debug logs live in `~/.literedis/logs/`. The installed and portable Windows editions can run side by side under the same user account. They share configuration but keep separate database selections and drafts.
+
+**First launch after upgrading:** Close older copies first. LiteRedis copies only missing files and keeps the originals as backups. The previous locations are `~/Library/Application Support/LiteRedis/` on macOS, `%APPDATA%\LiteRedis\` on Windows and `$XDG_CONFIG_HOME/LiteRedis/` (default `~/.config/LiteRedis/`) on Linux. Once migration completes, only the new location is used. Upgrade both Windows editions if you use both. SSH private keys stay at their original paths. Both old and new files may contain plaintext credentials; keep them private.
 
 ## Run from source
 

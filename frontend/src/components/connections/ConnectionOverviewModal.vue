@@ -487,20 +487,23 @@ async function runCommand() {
 
   const target = connectionsStore.connections.find(item => item.id === props.connId)
   const targetID = props.connId
-  const db = overview.value?.current_db ?? workspaceStore.currentDB
+  const db = effectiveDB.value
+  const currentTarget = () => targetID === props.connId && db === effectiveDB.value &&
+    connectionsStore.isConnected(targetID) && !workspaceStore._requestTokens.switchDB &&
+    connectionsStore.connections.some(c => c.id === targetID && c.updated_at === target?.updated_at && c.environment === target?.environment)
   // Only a small explicit read-only set bypasses production confirmation.
   const readCommand = isReadOnlyConsoleCommand(text)
   if (!readCommand) {
     running.value = true
     try {
       if (!await confirmProductionOperation(target, db, 'console')) return
-      if (targetID !== props.connId || db !== (overview.value?.current_db ?? workspaceStore.currentDB)) return
+      if (!currentTarget()) return
     } finally { running.value = false }
   }
   const promptBeforeRun = consolePrompt.value
   const selectTargetDB = parseSelectTargetDB(text)
-  if (selectTargetDB !== null && !await confirmDiscardEdits()) return
-  if (targetID !== props.connId || db !== (overview.value?.current_db ?? workspaceStore.currentDB)) return
+  if (selectTargetDB !== null && isActiveConnection.value && !await confirmDiscardEdits()) return
+  if (!currentTarget()) return
   rememberCommand(text)
   running.value = true
 
@@ -519,7 +522,7 @@ async function runCommand() {
         command.value = ''
         return
       }
-      if (targetID !== props.connId || db !== (overview.value?.current_db ?? workspaceStore.currentDB)) return
+      if (!currentTarget()) return
       result = await executeRedisCommandForce(targetID, text)
     }
     let connectionFailureReported = false
@@ -549,15 +552,14 @@ async function runCommand() {
           current_db: selectTargetDB,
         }
       }
-      if (isActiveConnection.value) {
-        workspaceStore.currentDB = selectTargetDB
+      if (connectionsStore.isConnected(targetID) && db !== selectTargetDB) {
+        workspaceStore.applySelectedDB(targetID, selectTargetDB)
       }
     }
     if (!connectionFailureReported) {
       await refreshOverview()
     }
     if (!connectionFailureReported && isActiveConnection.value) {
-      workspaceStore.currentDB = overview.value?.current_db ?? workspaceStore.currentDB
       await workspaceStore.fetchTotalKeys()
     }
     await scrollConsoleToBottom()

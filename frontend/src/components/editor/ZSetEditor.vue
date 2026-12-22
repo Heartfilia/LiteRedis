@@ -2,7 +2,7 @@
   <div class="zset-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
     <div class="toolbar">
-      <button class="btn-add" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
+      <button class="btn-add" :disabled="editingMember !== null || readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
         <input
           v-model="searchQuery"
@@ -10,7 +10,7 @@
           :placeholder="t('keyEditor.searchMember')"
           @keydown.enter="executeSearch"
         />
-        <button class="btn-search icon-search-btn" :disabled="isSearching" :title="t('keyTree.searchBtn')" @click="executeSearch">
+        <button class="btn-search icon-search-btn" :disabled="isSearching || editingMember !== null" :title="t('keyTree.searchBtn')" @click="executeSearch">
           <span v-if="isSearching">…</span>
           <svg v-else viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
             <circle cx="11" cy="11" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8" />
@@ -57,7 +57,8 @@
             <td class="score-cell" :style="{ width: scoreWidth + 'px' }">
               <span v-if="editingMember !== m.member" class="score-text" @click="startEdit(m)">{{ m.score }}</span>
               <input v-else v-model.number="editScore" type="number" step="any"
-                @blur="saveEdit(m.member)" @keydown.enter="saveEdit(m.member)" @keydown.esc="editingMember = null" />
+                :disabled="writeSaving" :readonly="readOnly"
+                @keydown.enter.prevent="!$event.isComposing && saveEdit(m.member)" @keydown.esc.stop="cancelEdit()" />
             </td>
             <td class="member-cell">
               <span class="val-preview">{{ m.member }}</span>
@@ -77,8 +78,8 @@
                   />
                 </template>
                 <template v-else>
-                  <button class="btn-tiny btn-confirm-yes" @click="saveEdit(m.member)">✅</button>
-                  <button class="btn-tiny btn-confirm-no" @click="cancelEdit()">❌</button>
+                  <button class="btn-tiny btn-confirm-yes" :title="t('keyEditor.save')" :disabled="writeSaving || readOnly || !Number.isFinite(editScore)" @click="saveEdit(m.member)">✅</button>
+                  <button class="btn-tiny btn-confirm-no" :title="t('keyEditor.cancel')" :disabled="writeSaving" @click="cancelEdit()">❌</button>
                 </template>
               </div>
             </td>
@@ -150,6 +151,7 @@ import './editorShared.css'
 const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
+const readOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
 const requestGuard = createRequestGuard(() => ({
@@ -222,11 +224,13 @@ const memberSortIcon = computed(() => ({ none: '⇅', asc: '↑', desc: '↓' })
 const scoreSortIcon = computed(() => ({ none: '⇅', asc: '↑', desc: '↓' })[activeSort.value === 'score' ? scoreSortOrder.value : 'none'])
 
 function cycleMemberSort() {
+  if (editingMember.value !== null) return
   activeSort.value = 'member'
   memberSortOrder.value = memberSortOrder.value === 'asc' ? 'desc' : 'asc'
 }
 
 async function cycleScoreSort() {
+  if (editingMember.value !== null) return
   activeSort.value = 'score'
   scoreSortOrder.value = scoreSortOrder.value === 'asc' ? 'desc' : 'asc'
   if (searchResults.value === null) {
@@ -522,6 +526,7 @@ function mergeZSetSearchMembers(members, replace = false) {
 }
 
 async function executeSearch() {
+  if (editingMember.value !== null) return
   const pattern = searchQuery.value.trim()
   if (!pattern) { clearSearch(); return }
   const request = requestGuard.begin('search')
@@ -550,6 +555,7 @@ async function executeSearch() {
 }
 
 function clearSearch() {
+  if (editingMember.value !== null) return
   requestGuard.invalidate('search')
   searchQuery.value = ''
   searchResults.value = null
@@ -561,10 +567,15 @@ function clearSearch() {
   }
 }
 
-function startEdit(m) { editingMember.value = m.member; editScore.value = m.score }
-function cancelEdit() { editingMember.value = null }
+function startEdit(m) {
+  if (editingMember.value !== null || writeSaving.value || valueLoading.value || readOnly.value) return
+  editingMember.value = m.member
+  editScore.value = m.score
+}
+function cancelEdit() { if (!writeSaving.value) editingMember.value = null }
 
 function openEdit(m, event) {
+  if (editingMember.value !== null || writeSaving.value) return
   expandAnchor.value = anchorRect(event)
   expandTitle.value = 'member'
   expandContent.value = m.member
@@ -577,7 +588,7 @@ function openEdit(m, event) {
 async function saveFromModal(newMember) {
   const oldMember = editModalMember.value
   const score = editModalScore.value
-  if (!oldMember) return
+  if (!oldMember || expandSaving.value || readOnly.value) return
   const request = requestGuard.begin(`write:rename:${oldMember}`)
   expandSaving.value = true
   try {
@@ -602,7 +613,7 @@ async function saveFromModal(newMember) {
 }
 
 async function saveEdit(member) {
-  if (editingMember.value !== member || writeSaving.value) return
+  if (editingMember.value !== member || writeSaving.value || readOnly.value || !Number.isFinite(editScore.value)) return
   const score = editScore.value
   const request = requestGuard.begin(`write:score:${member}`)
   writeSaving.value = true
@@ -624,7 +635,7 @@ async function saveEdit(member) {
 }
 
 async function addMember() {
-  if (!newMember.value.trim() || writeSaving.value) return
+  if (!newMember.value.trim() || writeSaving.value || editingMember.value !== null || readOnly.value || !Number.isFinite(newScore.value)) return
   writeSaving.value = true
   const member = newMember.value
   const score = newScore.value
@@ -653,6 +664,7 @@ async function addMember() {
 }
 
 async function removeMember(member) {
+  if (editingMember.value !== null || writeSaving.value || readOnly.value) return
   const request = requestGuard.begin(`write:remove:${member}`)
   try {
     const result = await zRem(request.context.connID, request.context.key, member)

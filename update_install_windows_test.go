@@ -37,6 +37,11 @@ func TestWindowsInstallIdentity(t *testing.T) {
 func TestWindowsPortableUpdate(t *testing.T) {
 	if os.Getenv("LR_TEST_PARENT") == "1" {
 		target, download := os.Getenv("LR_TEST_TARGET"), os.Getenv("LR_TEST_DOWNLOAD")
+		lease, err := openUpdateLease(filepath.Join(filepath.Dir(download), updateLeaseName), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Close()
 		data, err := os.ReadFile(download)
 		if err != nil {
 			t.Fatal(err)
@@ -47,6 +52,11 @@ func TestWindowsPortableUpdate(t *testing.T) {
 		}
 		if err := startWindowsUpdate(target, download, fmt.Sprintf("%x", sha256.Sum256(data)), false, os.Stderr); err != nil {
 			t.Fatal(err)
+		}
+		_ = lease.Close()
+		if f, err := openUpdateLease(lease.Name(), false); err == nil {
+			_ = f.Close()
+			t.Fatal("helper did not protect the download during a deferred restart")
 		}
 		if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, old) {
 			t.Fatal("replaced portable application before exit")
@@ -81,7 +91,19 @@ func main() { os.WriteFile("reopened.txt", []byte("ok"), 0600) }
 func testPortableHandoff(t *testing.T, app []byte, tamper bool) {
 	root := t.TempDir()
 	target := filepath.Join(root, "Portable user's copy.exe")
-	download := filepath.Join(t.TempDir(), windowsPortable)
+	t.Setenv("USERPROFILE", t.TempDir())
+	cache, err := updateCacheDir(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(cache, updateTempPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	download := filepath.Join(dir, windowsPortable)
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	old := []byte("original")
 	mode := "0"
 	if tamper {
@@ -109,8 +131,11 @@ func testPortableHandoff(t *testing.T, app []byte, tamper bool) {
 	}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		if data, err := os.ReadFile(filepath.Join(root, "reopened.txt")); err == nil && string(data) == "ok" {
-			if _, err := os.Stat(download); !os.IsNotExist(err) {
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
 				t.Fatalf("temporary update package not cleaned up (stat error: %v): %s", err, out)
+			}
+			if files, err := os.ReadDir(root); err != nil || len(files) != 2 {
+				t.Fatalf("unexpected backup or stage beside portable executable: %v, %v", files, err)
 			}
 			return
 		}

@@ -166,7 +166,7 @@
         <div class="db-bar-side db-bar-left">
           <div class="db-bar-left-inner" :class="{ 'cluster-align': activeConn?.is_cluster }">
             <template v-if="!activeConn?.is_cluster">
-              <select :value="currentDB" @change="switchDB($event.target.value)" class="db-select" :aria-label="t('sidebar.currentDb')" :title="`DB ${currentDB}`">
+              <select :value="currentDB" :disabled="!!workspaceStore._requestTokens.switchDB || workspaceStore.activeConfigInvalidated" @change="switchDB($event.target)" class="db-select" :aria-label="t('sidebar.currentDb')" :title="`DB ${currentDB}`">
                 <option v-for="i in dbCount" :key="i-1" :value="i-1">DB {{ i-1 }}</option>
               </select>
             </template>
@@ -315,6 +315,7 @@
             <button
               v-for="target in copyTargets"
               :key="target.id"
+              :disabled="connectionsStore.isReadOnly(target.id)"
               class="more-item"
               @click="copyTo(target)"
             >
@@ -676,16 +677,39 @@ async function copyToDBInput() {
   await copyToDB(db)
 }
 
+// Snapshot before the first await. Focus refresh can replace either profile
+// while a confirmation is open, even when the IDs and DB numbers stay equal.
+function transferGuard(target, keys) {
+  const source = activeConn.value
+  const epoch = workspaceStore._requestEpoch
+  const sourceDB = currentDB.value
+  const current = ({ id, updated_at, environment }) => () => connectionsStore.isConnected(id) &&
+    !connectionsStore.isReadOnly(id) && connectionsStore.connections.some(c =>
+      c.id === id && c.updated_at === updated_at && c.environment === environment)
+  const validSource = current(source)
+  const validTarget = current(target)
+  return () => {
+    if (!validSource() || !validTarget() || activeConnID.value !== source.id || currentDB.value !== sourceDB ||
+        workspaceStore._requestEpoch !== epoch || workspaceStore._requestTokens.switchDB ||
+        (keys && !workspaceStore._canWriteSelection(keys, source.id, sourceDB, epoch, source.environment))) {
+      throw new Error(t('keyTree.transferTargetChanged'))
+    }
+  }
+}
+
 async function copyToDB(db) {
   closeMoreMenu()
   const keys = [...workspaceStore.selectedKeys]
-  if (!keys.length) return
+  if (!keys.length || !activeConn.value) return
   const connID = workspaceStore.activeConnID
   const sourceDB = workspaceStore.currentDB
-  if (!await confirmProductionOperation(activeConn.value, db, 'copy', keys.length)) return
-  if (!await askConfirmation(transferMessage(activeConn.value?.name || connID, db, false))) return
-  if (workspaceStore.activeConnID !== connID || workspaceStore.currentDB !== sourceDB || await getConnectionDB(connID) !== sourceDB) return
+  const check = transferGuard(activeConn.value, keys)
   try {
+    if (!await confirmProductionOperation(activeConn.value, db, 'copy', keys.length)) return
+    check()
+    if (!await askConfirmation(transferMessage(activeConn.value?.name || connID, db, false))) return
+    if (await getConnectionDB(connID) !== sourceDB) throw new Error(t('keyTree.transferTargetChanged'))
+    check()
     const result = await copyKeysToDatabase(connID, keys, db, false)
     connectionsStore.showGlobalToast(result?.message || t('keyTree.copyFailed'), !!result?.success)
   } catch (e) {
@@ -722,14 +746,18 @@ async function cancelExport() {
 async function copyTo(target) {
   closeMoreMenu()
   const keys = [...workspaceStore.selectedKeys]
-  if (!keys.length) return
+  if (!keys.length || !activeConn.value) return
   const srcID = workspaceStore.activeConnID
+  const sourceDB = workspaceStore.currentDB
+  const check = transferGuard(target, keys)
   try {
     const db = await getConnectionDB(target.id)
-    const sourceDB = workspaceStore.currentDB
+    check()
     if (!await confirmProductionOperation(target, db, 'copy', keys.length)) return
+    check()
     if (!await askConfirmation(transferMessage(target.name || target.id, db, true))) return
-    if (workspaceStore.activeConnID !== srcID || workspaceStore.currentDB !== sourceDB || await getConnectionDB(srcID) !== sourceDB || await getConnectionDB(target.id) !== db) throw new Error(t('keyTree.transferTargetChanged'))
+    if (await getConnectionDB(srcID) !== sourceDB || await getConnectionDB(target.id) !== db) throw new Error(t('keyTree.transferTargetChanged'))
+    check()
     const result = await copyKeysToConnection(srcID, target.id, keys, false)
     if (result?.success) {
       // 目标连接的缓存里没有新数据，切过去时重新加载
@@ -840,14 +868,18 @@ function commonKeyPrefix(keys) {
 }
 
 async function importKeys() {
-  if (readOnly.value || !workspaceStore.activeConnID) return
+  if (readOnly.value || !activeConn.value) return
   const connID = workspaceStore.activeConnID
   const db = workspaceStore.currentDB
-  if (!await confirmProductionOperation(activeConn.value, db, 'import', '—')) return
-  if (!await askConfirmation(transferMessage(activeConn.value?.name || connID, db, true))) return
+  const check = transferGuard(activeConn.value)
   try {
+    if (!await confirmProductionOperation(activeConn.value, db, 'import', '—')) return
+    check()
+    if (!await askConfirmation(transferMessage(activeConn.value?.name || connID, db, true))) return
     if (await getConnectionDB(connID) !== db) throw new Error(t('keyTree.transferTargetChanged'))
-    const result = await importKeysFromFile(connID, false)
+    check()
+    const result = await importKeysFromFile(connID, false, db, activeConn.value.updated_at)
+    if (result?.code === 'target_changed') throw new Error(t('keyTree.transferTargetChanged'))
     if (result?.message) {
       connectionsStore.showGlobalToast(result.message, !!result.success)
     }
@@ -866,9 +898,16 @@ function transferMessage(name, db, staged) {
     + '\n' + (staged ? t('keyTree.transferLimit') : t('keyTree.transferNativeCopy'))
 }
 
-async function switchDB(db) {
-  const result = await workspaceStore.switchDB(parseInt(db))
-  if (result?.cancelled) return
+async function switchDB(select) {
+  const db = Number(select.value)
+  // A native select updates its DOM value even if the user cancels the dialog.
+  select.value = String(currentDB.value)
+  const result = await workspaceStore.switchDB(db)
+  if (result?.cancelled || result?.stale) return
+  if (!result?.success) {
+    if (result?.message) connectionsStore.showGlobalToast(result.message, false)
+    return
+  }
   await workspaceStore.search('*')
 }
 

@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -14,16 +13,6 @@ var (
 	debugLogMaxSz int64 = 5 * 1024 * 1024 // 超过后轮转，变量便于测试
 )
 
-func init() {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = os.TempDir()
-	}
-	appDir := filepath.Join(dir, "LiteRedis")
-	_ = os.MkdirAll(appDir, 0700)
-	debugLogPath = filepath.Join(appDir, "connection-debug.log")
-}
-
 // setDebugLogForTest 供测试注入路径与阈值
 func setDebugLogForTest(path string, maxSize int64) {
 	debugLogMu.Lock()
@@ -33,11 +22,18 @@ func setDebugLogForTest(path string, maxSize int64) {
 }
 
 func DebugLogPath() string {
-	return debugLogPath
+	if debugLogPath != "" {
+		return debugLogPath
+	}
+	path, err := storageFile("connection-debug.log")
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 // rotateIfNeededLocked 在超过阈值时将当前日志重命名为 .old（覆盖旧 .old）。
-func rotateIfNeededLocked() error {
+func rotateIfNeededLocked(debugLogPath string) error {
 	info, err := os.Stat(debugLogPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -62,8 +58,12 @@ func AppendDebugLog(format string, args ...any) {
 	debugLogMu.Lock()
 	defer debugLogMu.Unlock()
 
+	debugLogPath := DebugLogPath()
+	if debugLogPath == "" {
+		return
+	}
 	// 轮转失败不阻塞日志写入
-	_ = rotateIfNeededLocked()
+	_ = rotateIfNeededLocked(debugLogPath)
 
 	file, err := os.OpenFile(debugLogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

@@ -36,8 +36,8 @@ export const useSSHProfilesStore = defineStore('sshProfiles', {
       }
       return result
     },
-    async remove(id) {
-      const result = await deleteSSHProfile(id)
+    async remove(id, updatedAt) {
+      const result = configResult(await deleteSSHProfile(id, updatedAt))
       if (result.success) await this.load()
       return result
     },

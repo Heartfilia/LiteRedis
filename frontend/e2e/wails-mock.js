@@ -55,6 +55,7 @@ export async function installWailsMock(page, options = {}) {
 
       const impl = {
         ListConnections: () => connections,
+        SyncConnections: async () => ({ connections: await window.go.main.App.ListConnections(), disconnected: [] }),
         ListSSHProfiles: () => [],
         GetSettings: () => ({ ...settings }),
         SaveSettings: () => ({ success: true }),
@@ -68,7 +69,7 @@ export async function installWailsMock(page, options = {}) {
         GetDatabases: () => 16,
         DBSize: () => 5000,
         GetConnectionDB: () => 0,
-        Connect: () => ({ success: true, init_db: 0 }),
+        Connect: (id, _, db) => ({ success: true, init_db: db === -1 ? connections.find(c => c.id === id)?.db ?? 0 : db }),
         Disconnect: () => ({ success: true }),
         IsConnected: () => true,
         PingConnection: () => guard({ success: true }),

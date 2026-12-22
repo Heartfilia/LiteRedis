@@ -117,7 +117,7 @@ func NewApp() *App {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	_ = cleanupStaleUpdateDirs(os.TempDir(), time.Now().Add(-updateTempMaxAge))
+	cleanupUpdateCache()
 	// 启动本地数据提取 API（默认开启，失败不影响主功能）
 	if settings, err := config.GetSettings(); err == nil {
 		a.configureLocalAPI(settings)
@@ -193,8 +193,12 @@ func (a *App) ReorderConnections(items []config.ConnectionOrderItem) config.Oper
 }
 
 // DeleteConnection 删除连接配置
-func (a *App) DeleteConnection(id string) config.OperationResult {
-	if err := config.DeleteConnection(id); err != nil {
+func (a *App) DeleteConnection(id, updatedAt string) config.OperationResult {
+	version, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil {
+		return config.OperationResult{Message: "Invalid connection version"}
+	}
+	if err := config.DeleteConnection(id, version); err != nil {
 		return config.OperationResult{Success: false, Message: err.Error()}
 	}
 	a.Disconnect(id)
@@ -241,8 +245,12 @@ func (a *App) SaveSSHProfile(profile config.SSHProfile) config.SSHProfileResult 
 	return result
 }
 
-func (a *App) DeleteSSHProfile(id string) config.OperationResult {
-	if err := config.DeleteSSHProfile(id); err != nil {
+func (a *App) DeleteSSHProfile(id, updatedAt string) config.OperationResult {
+	version, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil {
+		return config.OperationResult{Message: "Invalid SSH profile version"}
+	}
+	if err := config.DeleteSSHProfile(id, version); err != nil {
 		return config.OperationResult{Message: err.Error()}
 	}
 	return config.OperationResult{Success: true}
@@ -268,23 +276,28 @@ func (a *App) ForgetSSHHostFingerprint(host string, port int) config.OperationRe
 // ConnectResult 连接结果，包含初始 DB
 type ConnectResult struct {
 	Success bool   `json:"success"`
+	Stale   bool   `json:"stale,omitempty"`
 	Message string `json:"message,omitempty"`
 	InitDB  int    `json:"init_db"`
 }
 
-// Connect 建立活跃连接，返回连接配置中预设的 DB
-func (a *App) Connect(id string) ConnectResult {
+// Connect 首次连接使用默认 DB（-1），重连直接打开原会话的 DB。
+func (a *App) Connect(id, updatedAt string, sessionDB int) ConnectResult {
 	cfg, err := config.GetConnection(id)
 	if err != nil {
 		return ConnectResult{Success: false, Message: err.Error()}
 	}
-	if cfg == nil {
-		return ConnectResult{Success: false, Message: "连接配置不存在"}
+	version, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if cfg == nil || err != nil || !version.Equal(cfg.UpdatedAt) {
+		return ConnectResult{Stale: true, Message: "连接配置已变化，请重新选择连接"}
 	}
-	if err := a.manager.Connect(*cfg); err != nil {
+	if sessionDB == -1 {
+		sessionDB = cfg.DB
+	}
+	if err := a.manager.ConnectForDB(*cfg, sessionDB); err != nil {
 		return ConnectResult{Success: false, Message: err.Error() + "\nDebug log: " + config.DebugLogPath()}
 	}
-	return ConnectResult{Success: true, InitDB: cfg.DB}
+	return ConnectResult{Success: true, InitDB: sessionDB}
 }
 
 // Disconnect 断开连接
@@ -397,11 +410,7 @@ func (a *App) DBSize(connID string) (int64, error) {
 
 // GetConnectionOverview 获取当前连接概览信息
 func (a *App) GetConnectionOverview(connID string) (config.RedisConnectionOverview, error) {
-	client, err := a.manager.GetClient(connID)
-	if err != nil {
-		return config.RedisConnectionOverview{}, err
-	}
-	cfg, currentDB, err := a.manager.GetConnectionState(connID)
+	client, cfg, currentDB, err := a.manager.GetClientState(connID)
 	if err != nil {
 		return config.RedisConnectionOverview{}, err
 	}
@@ -613,21 +622,29 @@ func (a *App) CancelKeyExport() config.OperationResult {
 }
 
 // ImportKeysFromFile 从导出的 JSON 文件导入 key（写入当前 DB）
-func (a *App) ImportKeysFromFile(connID string, overwrite bool) (config.BatchKeyResult, error) {
-	if err := a.ensureWritable(connID); err != nil {
-		return config.BatchKeyResult{Message: err.Error()}, nil
-	}
-	_, db, err := a.manager.GetConnectionState(connID)
+func (a *App) ImportKeysFromFile(connID string, overwrite bool, db int, updatedAt string) (config.BatchKeyResult, error) {
+	return a.importKeysFromFile(connID, overwrite, db, updatedAt, func() (string, error) {
+		return wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
+			Title: "导入 Key",
+			Filters: []wailsruntime.FileFilter{
+				{DisplayName: "JSON", Pattern: "*.json"},
+			},
+		})
+	})
+}
+
+func (a *App) importKeysFromFile(connID string, overwrite bool, db int, updatedAt string, choose func() (string, error)) (config.BatchKeyResult, error) {
+	changed := config.BatchKeyResult{Code: "target_changed", Message: "导入目标已变化，请重新选择"}
+	before, cfg, currentDB, err := a.manager.GetClientState(connID)
 	if err != nil {
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
+	version, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil || db != currentDB || !cfg.UpdatedAt.Equal(version) || cfg.ReadOnly {
+		return changed, nil
+	}
 
-	path, err := wailsruntime.OpenFileDialog(a.ctx, wailsruntime.OpenDialogOptions{
-		Title: "导入 Key",
-		Filters: []wailsruntime.FileFilter{
-			{DisplayName: "JSON", Pattern: "*.json"},
-		},
-	})
+	path, err := choose()
 	if err != nil {
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
@@ -664,16 +681,29 @@ func (a *App) ImportKeysFromFile(connID string, overwrite bool) (config.BatchKey
 		return config.BatchKeyResult{Message: fmt.Sprintf("单次最多导入 %d 个 key", redisbackend.ExportMaxKeys)}, nil
 	}
 
+	// Pin the operation pool before the final checks. A native picker can stay
+	// open across DB changes or another process saving a new endpoint/policy.
+	client, release, err := a.manager.NewOperationClientForDB(connID, db)
+	if err != nil {
+		return config.BatchKeyResult{Message: err.Error()}, nil
+	}
+	defer release()
+	saved, err := config.GetConnection(connID)
+	if err != nil {
+		return config.BatchKeyResult{Message: err.Error()}, nil
+	}
+	if saved == nil || !saved.UpdatedAt.Equal(version) || saved.ReadOnly || !a.manager.MatchesSavedProfile(*saved) {
+		return changed, nil
+	}
+	after, live, currentDB, err := a.manager.GetClientState(connID)
+	if err != nil || before != after || currentDB != db || live.ReadOnly || !live.UpdatedAt.Equal(version) {
+		return changed, nil
+	}
 	run, err := a.beginOperation("import", connID, db, connID, db, len(entries))
 	if err != nil {
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
-	client, release, err := a.manager.NewOperationClientForDB(connID, db)
-	if err != nil {
-		run.finish(err)
-		return config.BatchKeyResult{Message: err.Error()}, nil
-	}
-	defer release()
+	defer redisbackend.InvalidateConnectionListChunks(connID)
 	keys := make([]string, len(entries))
 	for i := range entries {
 		keys[i] = entries[i].Key
@@ -935,7 +965,7 @@ func (a *App) executeRedisCommand(connID, command string) (config.RedisConsoleRe
 
 // GetValue 读取 Value（支持 cursor/offset/stream ID 分页）。第一页使用空 streamStart。
 func (a *App) GetValue(connID, key string, cursor uint64, offset int, zsetSort, streamStart, keyType string) (config.KeyValue, error) {
-	client, err := a.manager.GetClient(connID)
+	client, db, err := a.manager.GetClientAndDB(connID)
 	if err != nil {
 		return config.KeyValue{}, err
 	}
@@ -946,7 +976,6 @@ func (a *App) GetValue(connID, key string, cursor uint64, offset int, zsetSort, 
 	// 每次读取用独立超时 context，防止大 key 阻塞整个应用
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
-	_, db, _ := a.manager.GetConnectionState(connID)
 	scope := connID + "|" + strconv.Itoa(db)
 	return redisbackend.GetValue(ctx, client, key, settings, cursor, offset, zsetSort, streamStart, scope, keyType)
 }
@@ -1311,10 +1340,14 @@ func (a *App) CancelThirdPartyImport(token string) config.OperationResult {
 	return config.OperationResult{Success: true}
 }
 
-// MarkVersionSeen 记录已经看过某个版本的更新说明，保证每个版本只提示一次
+// MarkVersionSeen distinguishes a concurrent opening from a persistence error.
 func (a *App) MarkVersionSeen(version string) config.OperationResult {
-	if err := config.MarkVersionSeen(version); err != nil {
+	first, err := config.MarkVersionSeen(version)
+	if err != nil {
 		return config.OperationResult{Success: false, Message: err.Error()}
+	}
+	if !first {
+		return config.OperationResult{Success: true, Code: "already_seen"}
 	}
 	return config.OperationResult{Success: true}
 }

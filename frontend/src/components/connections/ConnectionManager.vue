@@ -465,7 +465,8 @@ async function moveToNewGroup(conn) {
 
 async function deleteConn(conn) {
   closeCtxMenu()
-  const result = await connectionsStore.remove(conn.id)
+  const result = await connectionsStore.remove(conn)
+  if (!result?.success && !result?.cancelled) connectionsStore.showGlobalToast(result?.message, false)
   if (result?.success) {
     if (workspaceStore.activeConnID === conn.id) {
       await workspaceStore.setActiveConn(null, '')

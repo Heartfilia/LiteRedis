@@ -10,6 +10,11 @@ $stage = $null
 $backup = $null
 $stream = $null
 $failure = $null
+$download = [IO.Path]::GetDirectoryName($package)
+$leasePath = [IO.Path]::Combine($download, '.active')
+# Take over the download before signalling readiness. A deferred restart can
+# last longer than the age threshold used by a second LiteRedis process.
+$lease = [IO.File]::Open($leasePath, 'Open', 'Read', 'ReadWrite')
 [Console]::WriteLine('ready')
 $parent.WaitForExit()
 
@@ -54,9 +59,10 @@ try {
 } finally {
     if ($stream) { $stream.Dispose() }
     if ($stage) { Remove-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue }
-    $download = [IO.Path]::GetDirectoryName($package)
     Remove-Item -LiteralPath $package -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath ([IO.Path]::Combine($download, 'SHA256SUMS')) -Force -ErrorAction SilentlyContinue
+    $lease.Dispose()
+    Remove-Item -LiteralPath $leasePath -Force -ErrorAction SilentlyContinue
     try { [IO.Directory]::Delete($download) } catch {}
 }
 if ($failure) {

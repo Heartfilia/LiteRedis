@@ -24,6 +24,7 @@ export namespace config {
 	    proxy_enabled: boolean;
 	    proxy_url: string;
 	    last_seen_version: string;
+	    opened_release_notes?: Record<string, boolean>;
 	    local_api_redis_enabled: boolean;
 	    local_api_auth_disabled: boolean;
 	    onboarding_done: boolean;
@@ -59,6 +60,7 @@ export namespace config {
 	        this.proxy_enabled = source["proxy_enabled"];
 	        this.proxy_url = source["proxy_url"];
 	        this.last_seen_version = source["last_seen_version"];
+	        this.opened_release_notes = source["opened_release_notes"];
 	        this.local_api_redis_enabled = source["local_api_redis_enabled"];
 	        this.local_api_auth_disabled = source["local_api_auth_disabled"];
 	        this.onboarding_done = source["onboarding_done"];
@@ -826,6 +828,7 @@ export namespace main {
 
 	export class ConnectResult {
 	    success: boolean;
+	    stale?: boolean;
 	    message?: string;
 	    init_db: number;
 
@@ -836,9 +839,42 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.success = source["success"];
+	        this.stale = source["stale"];
 	        this.message = source["message"];
 	        this.init_db = source["init_db"];
 	    }
+	}
+	export class ConnectionSnapshot {
+	    connections: config.ConnectionConfig[];
+	    disconnected: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new ConnectionSnapshot(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.connections = this.convertValues(source["connections"], config.ConnectionConfig);
+	        this.disconnected = source["disconnected"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class DiagnosticConnection {
 	    id: string;

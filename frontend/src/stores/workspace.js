@@ -138,7 +138,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       // 每个连接的搜索历史，key 为 connID，value 为 { history: [], pinned: [] }
       connSearchHistory: persistedHistory,
 
-      // 编辑器内搜索状态缓存，key 为 'connID:keyType:key'，value 为 { query, fuzzy }
+      // 编辑器搜索按连接分组，组内按 [DB, 类型, Key] 隔离。
       editorSearchStates: {},
     }
   },
@@ -234,7 +234,11 @@ export const useWorkspaceStore = defineStore('workspace', {
     async _handleConnectionFailure(error, options = {}) {
       if (!this.activeConnID || !isConnectionErrorMessage(error)) return null
       const connectionsStore = useConnectionsStore()
-      await connectionsStore.handleConnectionFailure(this.activeConnID, error)
+      const { activeConnID, _requestEpoch, _selectionSequence } = this
+      await connectionsStore.handleConnectionFailure(activeConnID, error)
+      if (this.activeConnID !== activeConnID || this._requestEpoch !== _requestEpoch || this._selectionSequence !== _selectionSequence) {
+        return { success: false, stale: true }
+      }
       const message = formatConnectionLostMessage(error)
       if (hasUnsavedEdits()) return { success: false, disconnected: true, message }
       if (options.clearKeyValue !== false) {
@@ -255,7 +259,10 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     applyConnectionLostState(connId, message, configChanged = false) {
       if (!connId) return
-      if (configChanged) this.invalidateConnState(connId)
+      if (configChanged) {
+        this.invalidateConnState(connId)
+        delete this.editorSearchStates[connId]
+      }
       if (this.activeConnID !== connId) return
       if (configChanged) {
         this.activeConfigInvalidated = true
@@ -284,23 +291,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       const conn = connectionsStore.connections.find(item => item.id === connId)
       const clusterExactOnly = !!conn?.is_cluster && !conn?.allow_cluster_scan
 
-      // A new Redis client starts on the configured default DB. Restore the
-      // workspace DB before issuing any reads so UI state and backend agree.
-      if (conn && !conn.is_cluster) {
-        const targetDB = Number.isInteger(Number(this.currentDB)) ? Number(this.currentDB) : Number(conn.db || 0)
-        const result = await selectDB(connId, targetDB)
-        if (!this._isRequestCurrent(request)) return
-        if (!result?.success) {
-          const failure = await this._handleConnectionFailure(result?.message, {
-            clearKeyValue: false,
-            setKeyError: false,
-          })
-          this.keyValueError = failure?.message || result?.message || 'Failed to restore Redis DB'
-          this._finishRequest(request)
-          return result
-        }
-      }
-
+      // connect() restores the DB before publishing the session. A heartbeat
+      // recovery uses the existing client and must not perform a second SELECT.
       if (this.activeSession?.pattern) {
         const pattern = this.activeSession.pattern
         if (clusterExactOnly && pattern === '*') {
@@ -417,7 +409,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async setActiveConn(id, name, initDB = 0) {
-      if (!await confirmDiscardEdits()) return null
+      const epoch = this._requestEpoch
+      if (this._requestTokens.switchDB || !await confirmDiscardEdits() || epoch !== this._requestEpoch || this._requestTokens.switchDB) return null
       this._invalidateRequests()
       // 切换连接必须清空多选，否则批量操作会作用到另一个连接的同名 key
       this.selectionMode = false
@@ -465,6 +458,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
 
       // 首次激活：使用默认初始状态
+      this.keepPrevSearch = false
       this.currentDB = initDB
       this.totalKeys = 0
       this.searchSessions = []
@@ -869,7 +863,9 @@ export const useWorkspaceStore = defineStore('workspace', {
      * 若用户在本次请求返回前又点击了其他 key，本次结果自动丢弃。
      */
     async selectKey(key, options = {}) {
-      if (!await confirmDiscardEdits()) return
+      const epoch = this._requestEpoch
+      if (this.activeConfigInvalidated || this._requestTokens.switchDB || !await confirmDiscardEdits()) return
+      if (this._requestEpoch !== epoch || this._requestTokens.switchDB) return
       if (options.sourceRequest && !this._isRequestCurrent(options.sourceRequest)) return
       const preserveCurrentValue = options?.preserveCurrentValue === true
       this._selectionSequence++
@@ -899,7 +895,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           this.keyValue = null
         }
         const disconnected = await this._handleConnectionFailure(e)
-        this.keyValueError = disconnected?.message || e.message || String(e)
+        if (this._isRequestCurrent(request)) this.keyValueError = disconnected?.message || e.message || String(e)
       } finally {
         if (this._isRequestCurrent(request)) {
           this.keyValueLoading = false
@@ -1338,46 +1334,63 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     getEditorSearchState(key, keyType) {
       if (!this.activeConnID || !key) return null
-      const cacheKey = `${this.activeConnID}:${keyType}:${key}`
-      return this.editorSearchStates[cacheKey] || null
+      const cacheKey = JSON.stringify([this.currentDB, keyType, key])
+      return this.editorSearchStates[this.activeConnID]?.[cacheKey] || null
     },
 
     setEditorSearchState(key, keyType, state) {
-      if (!this.activeConnID || !key) return
-      const cacheKey = `${this.activeConnID}:${keyType}:${key}`
-      this.editorSearchStates[cacheKey] = state
+      if (!this.activeConnID || !key || this.activeConfigInvalidated) return
+      const cacheKey = JSON.stringify([this.currentDB, keyType, key])
+      if (!Object.hasOwn(this.editorSearchStates, this.activeConnID)) this.editorSearchStates[this.activeConnID] = {}
+      const cache = this.editorSearchStates[this.activeConnID]
+      if (state) cache[cacheKey] = state
+      else delete cache[cacheKey]
+    },
+
+    // Called only after SELECT succeeds, including SELECT in a background console.
+    applySelectedDB(id, db) {
+      if (id !== this.activeConnID) {
+        const cached = this.connStates[id]
+        if (cached?.currentDB !== db) {
+          this.connStates[id] = { currentDB: db, searchSessions: [], activeSessionId: null,
+            selectedKey: null, keyValue: null, keyValueError: null }
+        }
+        return
+      }
+      this._invalidateRequests()
+      this._selectionSequence++
+      this.currentDB = db
+      this.totalKeys = 0
+      this.selectionMode = false
+      this.clearSelection()
+      this.keyFilter = null
+      this.searchSessions = []
+      this.activeSessionId = null
+      this.selectedKey = null
+      this.keyValue = null
+      this.keyValueError = null
+      this.keyValueLoading = false
+      this.keyValueRefreshing = false
     },
 
     async switchDB(db) {
-      if (!this.activeConnID) return
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      // 切库同样不能保留其他 DB 的选中项
-      this.selectionMode = false
-      this.selectedKeys = []
-      this.selectionAnchor = null
+      const cancelled = { success: false, cancelled: true }
+      if (!this.activeConnID || this.activeConfigInvalidated || this._requestTokens.switchDB) return cancelled
       const request = this._beginRequest('switchDB')
-      const result = await selectDB(request.connID, db)
-      if (!this._isRequestCurrent(request)) return { ...result, stale: true }
-      if (!result.success && isConnectionErrorMessage(result.message)) {
-        const failure = await this._handleConnectionFailure(result.message)
-        this._finishRequest(request)
-        return failure
-      }
-      if (result.success) {
-        this._invalidateRequests()
-        this.currentDB = db
-        this.searchSessions = []
-        this.activeSessionId = null
-        this.selectedKey = null
-        this.keyValue = null
-        this.keyValueError = null
-        this.keyValueLoading = false
-        this.keyValueRefreshing = false
-        this._loadingKey = null
+      try {
+        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request)) return cancelled
+        const result = await selectDB(request.connID, db)
+        if (!this._isRequestCurrent(request)) return { ...result, stale: true }
+        if (!result.success) return await this._handleConnectionFailure(result.message) || result
+        this.applySelectedDB(request.connID, db)
+        const epoch = this._requestEpoch
         await this.fetchTotalKeys()
+        return this._requestEpoch === epoch ? result : { ...result, stale: true }
+      } catch (error) {
+        return { success: false, message: error?.message || String(error), stale: !this._isRequestCurrent(request) }
+      } finally {
+        this._finishRequest(request)
       }
-      this._finishRequest(request)
-      return result
     },
 
     clearSearchHistory(connId) {

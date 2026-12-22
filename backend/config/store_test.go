@@ -125,7 +125,7 @@ func TestSaveSettingsUsesDocumentedLoadDefaults(t *testing.T) {
 func TestMarkVersionSeenAndPreserveOnSave(t *testing.T) {
 	useTestConfigPath(t)
 
-	if err := MarkVersionSeen("v1.2.3"); err != nil {
+	if first, err := MarkVersionSeen("v1.2.3"); err != nil || !first {
 		t.Fatalf("MarkVersionSeen: %v", err)
 	}
 	settings, err := GetSettings()
@@ -138,6 +138,7 @@ func TestMarkVersionSeenAndPreserveOnSave(t *testing.T) {
 
 	// 前端保存设置时不会带这个字段，保存后必须保留原值
 	settings.LastSeenVersion = ""
+	settings.OpenedReleaseNotes = nil
 	settings.ProxyURL = "http://127.0.0.1:7890"
 	if err := SaveSettings(settings); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
@@ -146,7 +147,7 @@ func TestMarkVersionSeenAndPreserveOnSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings after save: %v", err)
 	}
-	if after.LastSeenVersion != "v1.2.3" {
+	if after.LastSeenVersion != "v1.2.3" || !after.OpenedReleaseNotes["1.2.3"] {
 		t.Fatalf("last seen version was cleared by SaveSettings: %q", after.LastSeenVersion)
 	}
 	if after.ProxyURL != "http://127.0.0.1:7890" {
@@ -156,7 +157,7 @@ func TestMarkVersionSeenAndPreserveOnSave(t *testing.T) {
 
 func TestMarkVersionSeenIgnoresBlank(t *testing.T) {
 	useTestConfigPath(t)
-	if err := MarkVersionSeen("   "); err != nil {
+	if first, err := MarkVersionSeen("   "); err != nil || first {
 		t.Fatalf("MarkVersionSeen(blank): %v", err)
 	}
 	settings, err := GetSettings()
@@ -165,6 +166,30 @@ func TestMarkVersionSeenIgnoresBlank(t *testing.T) {
 	}
 	if settings.LastSeenVersion != "" {
 		t.Fatalf("blank version should not be stored, got %q", settings.LastSeenVersion)
+	}
+}
+
+func TestReleaseNotesMigrateLegacyMarkerAndKeepIndependentVersions(t *testing.T) {
+	path := useTestConfigPath(t)
+	if err := os.WriteFile(path, []byte(`{"settings":{"last_seen_version":"0.9.0"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version string
+		first   bool
+	}{
+		{" v0.9.0 ", false}, {"v0.9.0-local.1", true}, {"0.9.0-local.2", true},
+		{"V0.9.0-local.1", false}, {"0.9.0", false}, {"v0.9.1-beta.1", true},
+		{"v0.9.1", true}, {"0.9.1-beta.1", false}, {"dev", false},
+	} {
+		first, err := MarkVersionSeen(tc.version)
+		if err != nil || first != tc.first {
+			t.Fatalf("%q first = %v, want %v, err = %v", tc.version, first, tc.first, err)
+		}
+	}
+	settings, err := GetSettings()
+	if err != nil || settings.Revision != 0 || len(settings.OpenedReleaseNotes) != 5 || !settings.OpenedReleaseNotes["0.9.0"] {
+		t.Fatalf("unexpected revision or opened versions: %d %v %v", settings.Revision, settings.OpenedReleaseNotes, err)
 	}
 }
 

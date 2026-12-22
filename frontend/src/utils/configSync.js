@@ -2,6 +2,17 @@ import { useI18n } from '../i18n/index.js'
 
 const { lang } = useI18n()
 
+// Disconnected clients can still have a workspace snapshot. Only explicitly
+// cosmetic / policy fields are safe to change without dropping that snapshot.
+const metadata = new Set(['name', 'group', 'sort_order', 'icon_color', 'icon_text', 'updated_at',
+  'read_only', 'environment', 'allow_cluster_scan'])
+
+export function endpointChanged(previous, next) {
+  if (!next) return true
+  return [...new Set([...Object.keys(previous), ...Object.keys(next)])].some(key =>
+    !metadata.has(key) && JSON.stringify(previous[key]) !== JSON.stringify(next[key]))
+}
+
 export function configResult(result) {
   if (result.message !== 'configuration changed or was deleted; reopen before saving') return result
   return {

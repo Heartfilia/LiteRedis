@@ -54,8 +54,8 @@ export function CompleteOnboarding() {
   return window['go']['main']['App']['CompleteOnboarding']();
 }
 
-export function Connect(arg1) {
-  return window['go']['main']['App']['Connect'](arg1);
+export function Connect(arg1, arg2, arg3) {
+  return window['go']['main']['App']['Connect'](arg1, arg2, arg3);
 }
 
 export function CopyKeysToConnection(arg1, arg2, arg3, arg4) {
@@ -74,16 +74,16 @@ export function DBSize(arg1) {
   return window['go']['main']['App']['DBSize'](arg1);
 }
 
-export function DeleteConnection(arg1) {
-  return window['go']['main']['App']['DeleteConnection'](arg1);
+export function DeleteConnection(arg1, arg2) {
+  return window['go']['main']['App']['DeleteConnection'](arg1, arg2);
 }
 
 export function DeleteKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteKey'](arg1, arg2);
 }
 
-export function DeleteSSHProfile(arg1) {
-  return window['go']['main']['App']['DeleteSSHProfile'](arg1);
+export function DeleteSSHProfile(arg1, arg2) {
+  return window['go']['main']['App']['DeleteSSHProfile'](arg1, arg2);
 }
 
 export function DiagnoseConnection(arg1) {
@@ -202,8 +202,8 @@ export function ImportConnectionsFromFile() {
   return window['go']['main']['App']['ImportConnectionsFromFile']();
 }
 
-export function ImportKeysFromFile(arg1, arg2) {
-  return window['go']['main']['App']['ImportKeysFromFile'](arg1, arg2);
+export function ImportKeysFromFile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ImportKeysFromFile'](arg1, arg2, arg3, arg4);
 }
 
 export function InspectLoadedKeys(arg1, arg2, arg3) {
@@ -362,8 +362,8 @@ export function StopPubSub(arg1) {
   return window['go']['main']['App']['StopPubSub'](arg1);
 }
 
-export function SyncConnections(arg1) {
-  return window['go']['main']['App']['SyncConnections'](arg1);
+export function SyncConnections(arg1, arg2) {
+  return window['go']['main']['App']['SyncConnections'](arg1, arg2);
 }
 
 export function TestConnection(arg1) {

@@ -19,3 +19,8 @@ func tryStoreLock(f *os.File) (bool, error) {
 func unlockStoreFile(f *os.File) {
 	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
 }
+
+// os.Rename would overwrite the destination. The caller unlinks the temp file.
+func publishMissingFile(tmp, dst string) error {
+	return os.Link(tmp, dst)
+}

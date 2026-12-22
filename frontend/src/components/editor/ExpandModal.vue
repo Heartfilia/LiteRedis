@@ -26,7 +26,7 @@
             <button
               v-if="editable && !saving"
               class="btn-save-modal"
-              :disabled="saveBlocked"
+              :disabled="saveBlocked || readOnly"
               :class="{ 'success-flash': saveFlashing, 'error-flash': errorFlashing }"
               :title="t('keyEditor.save')"
               @click="onSave"
@@ -61,6 +61,7 @@
             v-model="localContent"
             class="expand-textarea"
             :disabled="saving"
+            :readonly="readOnly"
           />
           <pre v-else class="expand-content">{{ content }}</pre>
         </div>
@@ -74,6 +75,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { useConnectionsStore } from '../../stores/connections.js'
+import { useWorkspaceStore } from '../../stores/workspace.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import JsonViewer from '../common/JsonViewer.vue'
 import DraftComparison from './DraftComparison.vue'
@@ -82,6 +85,9 @@ import { registerEditorGuard, confirmDiscardEdits } from '../../utils/editSafety
 
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
+const connectionsStore = useConnectionsStore()
+const workspaceStore = useWorkspaceStore()
+const readOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
 
 const props = defineProps({
   show:    { type: Boolean, default: false },
@@ -356,7 +362,7 @@ async function onClose() {
 }
 
 function onSave() {
-  if (props.saving || props.saveBlocked) return
+  if (props.saving || props.saveBlocked || readOnly.value) return
   emit('save', localContent.value)
 }
 

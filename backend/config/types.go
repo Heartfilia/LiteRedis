@@ -92,8 +92,9 @@ type AppSettings struct {
 	// 应用包更新代理：仅用于访问 GitHub 与下载安装包，不影响数据库连接
 	ProxyEnabled bool   `json:"proxy_enabled"` // 代理开关
 	ProxyURL     string `json:"proxy_url"`     // http://host:port 或 socks5://host:port
-	// LastSeenVersion 已经看过「更新内容」弹窗的版本号，用于每个版本只提示一次
-	LastSeenVersion string `json:"last_seen_version"`
+	// 保留旧版的单个标记。新版本按完整版本号记录，安装版、便携版共用。
+	LastSeenVersion    string          `json:"last_seen_version"`
+	OpenedReleaseNotes map[string]bool `json:"opened_release_notes,omitempty"`
 	// LocalAPIRedisEnabled 允许本地 API（/api/v1/*）直接读取 Redis 数据，默认关闭
 	LocalAPIRedisEnabled bool `json:"local_api_redis_enabled"`
 	// LocalAPIAuthDisabled 关闭本地 API 的 token 校验（纯本机自用场景），默认开启校验

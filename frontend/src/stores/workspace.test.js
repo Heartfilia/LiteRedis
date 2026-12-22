@@ -61,6 +61,18 @@ test('favorites and recents are scoped per connection and db', () => {
   assert.deepEqual(store.recentKeyList, [])
 })
 
+test('editor searches are isolated by DB and discarded on endpoint replacement', () => {
+  const store = setup()
+  store.setEditorSearchState('same:key', 'set', { query: 'first' })
+  store.applySelectedDB('conn-1', 1)
+  assert.equal(store.getEditorSearchState('same:key', 'set'), null)
+  store.setEditorSearchState('same:key', 'set', { query: 'second' })
+  store.applySelectedDB('conn-1', 0)
+  assert.equal(store.getEditorSearchState('same:key', 'set').query, 'first')
+  store.applyConnectionLostState('conn-1', 'changed', true)
+  assert.equal(store.getEditorSearchState('same:key', 'set'), null)
+})
+
 test('closing the current key preserves the connection and invalidates pending reads', async () => {
   const store = setup()
   store.selectedKey = 'draft'
@@ -92,4 +104,46 @@ test('closing the current key respects draft cancellation and saving guards', as
     assert.equal(await pending, false)
     assert.equal(store.selectedKey, 'draft')
   } finally { unregister(); resolveConfirmation(false) }
+})
+
+test('DB switch cannot follow the user to a different connection while confirmation is open', async t => {
+  const store = setup()
+  const requests = []
+  globalThis.window = { go: { main: { App: { SelectDB: id => { requests.push(id); return { success: false } } } } } }
+  t.after(() => { delete globalThis.window })
+  t.after(registerEditorGuard('db-draft', () => ({ dirty: true })))
+  const pending = store.switchDB(6)
+  store.activeConnID = 'conn-2'
+  resolveConfirmation(true)
+  assert.equal((await pending).cancelled, true)
+  assert.deepEqual(requests, [])
+})
+
+test('rejected DB switch releases the guard and leaves the current workspace intact', async t => {
+  const store = setup()
+  store.selectedKeys = ['one']
+  store.selectedKey = 'one'
+  globalThis.window = { go: { main: { App: { SelectDB: async () => { throw new Error('bridge error') } } } } }
+  t.after(() => { delete globalThis.window })
+  assert.equal((await store.switchDB(4)).success, false)
+  assert.equal(store._requestTokens.switchDB, undefined)
+  assert.deepEqual(store.selectedKeys, ['one'])
+  assert.equal(store.selectedKey, 'one')
+  assert.equal(store.currentDB, 0)
+})
+
+test('a background console SELECT invalidates only that DB snapshot and keeps the foreground selection', async () => {
+  const store = setup()
+  store.selectedKey = 'keep'
+  store.selectedKeys = ['keep']
+  store.connStates.other = { currentDB: 3, selectedKey: 'old', keyValue: { key: 'old' }, searchSessions: [{ id: 'old' }] }
+  store.applySelectedDB('other', 7)
+  assert.equal(store.currentDB, 0)
+  assert.equal(store.selectedKey, 'keep')
+  assert.deepEqual(store.selectedKeys, ['keep'])
+  assert.equal(await store.setActiveConn('other', 'Other', 0), true)
+  assert.equal(store.currentDB, 7)
+  assert.equal(store.selectedKey, null)
+  assert.equal(store.keyValue, null)
+  assert.deepEqual(store.searchSessions, [])
 })

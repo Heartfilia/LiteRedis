@@ -89,3 +89,29 @@ func TestListChunkCacheInvalidation(t *testing.T) {
 		t.Fatalf("after invalidation got %q", fresh.ListVal[5])
 	}
 }
+
+func TestListPageNeverReusesAnotherClientWithSameProfileAndDB(t *testing.T) {
+	for _, knownType := range []string{"list", ""} {
+		t.Run("type="+knownType, func(t *testing.T) {
+			first, second := testRedisClient(t), testRedisClient(t)
+			settings := config.DefaultSettings()
+			settings.ListLoadCount = 1
+			ctx := t.Context()
+			if err := first.RPush(ctx, "same", "head", "old server").Err(); err != nil {
+				t.Fatal(err)
+			}
+			if err := second.RPush(ctx, "same", "head", "new server").Err(); err != nil {
+				t.Fatal(err)
+			}
+			const scope = "reconnected|0"
+			t.Cleanup(func() { InvalidateListChunks(scope, "same") })
+			if _, err := GetValue(ctx, first, "same", settings, 0, 0, "", "", scope, knownType); err != nil {
+				t.Fatal(err)
+			}
+			page, err := GetValue(ctx, second, "same", settings, 0, 1, "", "", scope, knownType)
+			if err != nil || len(page.ListVal) != 1 || page.ListVal[0] != "new server" {
+				t.Fatalf("page after endpoint replacement = %v, err = %v", page.ListVal, err)
+			}
+		})
+	}
+}

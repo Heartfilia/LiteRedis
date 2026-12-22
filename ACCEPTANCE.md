@@ -1,6 +1,81 @@
 # 可靠性验收记录
 
-## 2026-12-15 五项增量 · 本地工作区 b517e8d 之后
+## 2026-12-22 · 首次启动迁移配置
+
+工程批次 `0.9.0-local.migration.20261222.163602`。使用临时 HOME、USERPROFILE 和系统配置目录。`~/.literedis/config/` 存储 `connections.json`、`window.json`、`ssh_known_hosts.json` 和 `api_token`，`~/.literedis/logs/` 存储当前和轮转日志。运行时锁重新建立，SSH 私钥保持原路径。旧文件保留，成功写入 `config/.migrated-v1` 后不再从旧目录导入。
+
+- 迁移测试验证逐字节复制、保留新目录已有文件、异常中断时不留下半份配置、修复后重启补齐、已删除数据不被旧副本恢复、损坏配置拒绝写入。两个独立子进程同时从旧目录首次启动，专项连续 3 次通过；另验证本地 API 使用迁移后的令牌。
+- Go 全量（含临时 DMG）513 通过、5 项真实 Redis 验收跳过；迁移相关 race 29 通过。前端 189 项单测、36 项 Chrome + Wails mock 专项（含迁移失败时不启动向导）、lint、Vite 构建、Go vet、actionlint 通过。
+- macOS 通用包的两种架构、内嵌资源和签名及 ZIP 解压签名通过；Windows 安装包解出的 EXE 与便携版相同，ZIP 内 7 个文件摘要校验通过。Windows 与 Linux 测试程序已交叉编译，尚未原生运行。Windows 验收包的 `check-sessions.cmd` 现覆盖首次迁移，隔离 USERPROFILE 和 APPDATA。
+
+| 本批工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `1a2b0f99fc14e56beb0de20e7c0004f9a2f7ef043e5a8f860331b814991d0926` |
+| `build/bin/LiteRedis-macos-universal.zip` | `f2c521969b71ec82db0d5576d528b13793421ca96ffde6fb76297e146da2b747` |
+| `build/bin/LiteRedis-windows-x64-0.9.0-local.migration.20261222.163602.zip` | `c9204529d27550daf65c8a75c7042a1808d62ffc76cafda40703170ab15d2a1e` |
+
+人工复验：在隔离账户中使用旧版保存模拟连接并退出，首次启动新版检查诊断路径、连接、SSH 账号、设置和命令历史。修改或删除模拟连接后重启，确认变更保留且旧文件未改。Windows 安装版与便携版应一起升级，迁移后旧程序的修改不会同步到新目录。下方旧批次的路径和摘要仅供追溯。
+
+## 2026-12-22 · 自动升级目录与旧版清理
+
+工程批次 `0.9.0-local.updates.20261222.151937`。更新下载和校验使用 `~/.literedis/updates/`，Windows 为 `%USERPROFILE%\.literedis\updates\`。每次下载独立建目录，使用中的目录即使超过 24 小时也跳过。支持清理旧系统临时目录下匹配命名的过期下载。只删除已知的升级文件，保留其他内容。最终替换在安装盘暂存，成功后移除本次旧版；macOS 和 Linux 不再写入临时脚本。
+
+- 临时 HOME、模拟应用、`LR_DMG_FIXTURE=1`：Go 全量 504 通过、5 项真实 Redis 验收跳过，升级专项 race 16 通过，`go vet ./...` 通过。macOS 用真实 `hdiutil` 创建、挂载、卸载测试 DMG，执行临时应用替换并核对旧版、下载目录与暂存目录已移除；另模拟第二次移动失败，确认旧版恢复。启动新应用的动作由测试替身接管。缓存用例覆盖 48 小时的活动目录、废弃目录、符号链接和无关文件。
+- 前端更新日志 12 项单测、更新及暂缓重启 3 项 Playwright 回归、生产构建和 actionlint 通过。macOS 两个架构、内嵌资源、签名及解压签名已核对；Windows 安装包解出的 EXE 与便携版字节一致。Windows PowerShell 接管、Linux 桌面升级未原生运行；两平台测试程序已交叉编译，Linux 替换脚本在 macOS 上以临时文件验证。
+
+| 本批工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `e5193242ff7facf77f48602ab6e985983c5082e402b020af30a27843132665a5` |
+| `build/bin/LiteRedis-macos-universal.zip` | `001e76b7260cc8c92a0f81f89243959a033de89f39c34143f701adf5fc092cc3` |
+| `build/bin/LiteRedis-windows-x64-0.9.0-local.updates.20261222.151937.zip` | `dd2b845665855b6f2bf9116348fb7896c8b4992b2f905b41734efd1f4af88701` |
+
+## 2026-12-21 · 更新日志只自动打开一次
+
+最新工程包 `0.9.0-local.notes.20261221.165458`。旧版自动提醒比较 `v0.9.0` 与 `0.9.0` 时不相等，且仅在关闭弹窗时标记。新逻辑在取得非空内容后，用共享配置短锁检查并记录 `settings.opened_release_notes[完整版本号]`，忽略前缀 `v`/`V`，保留预览版与本地批次后缀。兼容旧 `last_seen_version`，保存设置不覆盖标记。共享配置写入失败时使用当前 WebView 的本地记录。`dev` 仍每次预览。
+
+- Chrome + Wails mock：修改前复现 4 项失败（含远程标题 `vv9.9.9`）；修复后更新日志 10/10、设置与双窗口 13/13 通过。覆盖弹窗未关闭直接重启、旧标记、跨版本切回、另一进程先打开、配置写入失败、无内容后续重试、首次向导和手动重看。
+- 独立临时配置：`TestSharedStoreTwoInstances` 两进程使用带与不带 `v` 的同一个版本，仅一个获准自动打开。Go 全量及 race 各 497 通过、5 项真实 Redis 验收跳过；前端 189 项单测、lint、生产构建、Go vet、Wails 绑定比对通过。
+- 已核对两个 macOS 架构和 Windows 内嵌版本、前端资源、macOS 签名和 ZIP 解压签名。Windows 安装包解出的程序与便携版一致，验收 ZIP 内 7 个文件摘要校验通过。Windows 原生交互仍待实机验证。
+
+| 最新测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `8340c102b7eb1c98b8f6225effa43d89387a9179542745d5379589e6990b0109` |
+| `build/bin/LiteRedis-macos-universal.zip` | `09241db3131a3f3bf47c931ba772a96327567025a2b941e236bb0ab61454220c` |
+| `build/bin/LiteRedis-windows-x64-0.9.0-local.notes.20261221.165458.zip` | `25f1e2d4492129ed5e8390ec9087c1009caeb366756afb445015161427d6005d` |
+
+人工复验：在隔离测试账户完成首次使用向导。看到本批次更新日志时直接退出，重启同一批次应不再弹出；「设置 → 查看新功能」仍能打开。下方固定路径的旧摘要仅供追溯。
+
+## 2026-12-21 · v0.9.0 后共享配置复验与手动试构建
+
+基线 `18be629`，工程包 `0.9.0-local.shared.20261221.150601`。在 macOS 27 arm64 使用临时 HOME、APPDATA、XDG_CONFIG_HOME 和模拟服务，清除真实 Redis 验收变量。未运行已安装的应用。最终工作区的实测结果如下。
+
+| 项目 | 结果与证据 |
+| --- | --- |
+| Go 1.26.12 | `go mod verify`、`go vet ./...` 通过；`go test -json -count=1 -timeout 300s ./...` 与 `go test -json -race -count=1 -timeout 600s ./...` 各 496 通过、5 跳过、0 失败（按测试和子测试结束事件统计）。跳过 Redis 7 / 3、ACL、丢失写响应、Cluster，未连接真实 Redis。 |
+| 共享配置及导入 | `TestSharedStoreTwoInstances` 验证锁竞争、超时、进程退出释放锁、并发写入与旧版本拒绝。本机为 `flock`。`TestSharedAppSessions` 在不同目录启动两个独立 Go 子进程，共用临时配置和 miniredis，验证 DB 2/5、只读、旧连入与删除拒绝、API 端口冲突和原服务存续；注入文件选择回调，在选择期间切库或让另一进程设为只读，均未启动写入任务。最终专项连续 3 次通过。 |
+| 重连与缓存 | 两个模拟实例同 ID、DB、Key，旧实现翻第二页返回 `old server`；已知类型及自动探测两条路径均复现并修复。客户端与 DB 同锁获取，分页缓存匹配客户端身份。`TestConnectForDBNeverPublishesDefaultOnFailedRestore` 模拟 SELECT 被拒绝，确认没有默认 DB 客户端对外可用，再次连接仅写到指定 DB，连续 3 次通过。 |
+| 前端 | `npm test` 189/189，`npm run lint` 和 `npm run build` 通过。`npm run e2e` 最终 132 通过、5 跳过、0 失败，跳过项均为暂未开放的搜索收藏 UI。Chrome + Wails mock 验证双窗口草稿、旧表单、只读、重连取消、Set 弹窗、切库和失焦零写入。Vite 主分块仍有体积提示。 |
+| Wails | 2.12.0 隔离快照生成绑定，`App.js`、`App.d.ts`、`models.ts` 忽略生成器行尾空白后完全一致。`time.Time` 仍有生成器提示；表单保留原始时间字符串。中英文待发布说明各 6 条，工程版本可离线预览。 |
+| 桌面产物 | macOS 通用包 `lipo` 显示 `x86_64 arm64`，`com.wails.LiteRedis`，兼容 ICNS 摘要与图标版一致。工程包、ZIP 解压结果均通过 `codesign --verify --deep --strict`（本地临时签名）。Windows Wails + NSIS 3.13 交叉打包；7-Zip 解开安装包得到的 x64 `LiteRedis.exe` 与便携版字节相同。两个 macOS 架构和 Windows 程序逐一核对版本及内嵌前端文件。 |
+| 试构建 P2-02 | CI 和 Release 工作流通过 actionlint 1.7.12（未集成 ShellCheck、Pyflakes）；本地用临时材料验证 5 组版本输入、五文件 SHA-256 正例和篡改、空文件、包缺失、重复摘要、摘要缺失、文件名错配 6 组拒绝。未触发远程任务。 |
+
+### 本地测试入口与摘要
+
+| 项目内路径或包内文件 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `59ed5d8b20547de6b68306bf0a613ccee7a41a9b52f574dcda00aab728f727c1` |
+| `build/bin/LiteRedis-macos-universal.zip` | `5d1f2a2a4e388f3a39296320f1050b07d07c1fa3a405050aa897ded38a7ce5d7` |
+| `build/bin/LiteRedis-windows-x64-0.9.0-local.shared.20261221.150601.zip` | `0089ba3e073f1bd1aff42e8cfd6a7143957d6f72329702c0d2439a6c7aa915fd` |
+| Windows `LiteRedis.exe`（便携版及安装包内应用） | `6c5b402edc08ac5666c6acdb6bce3c909ccb977873daf04cd6f1be84b9b0ed8b` |
+| Windows `LiteRedis-amd64-installer.exe` | `3b15e3928b1bf3c426a381eadeb39838ea45087bcced63311b64090f1e970e05` |
+
+### 还需实机验证
+
+1. **优先 Windows**：在没有旧安装或真实配置的 Windows 虚拟机完整解压验收 ZIP（已解压核对其中 7 个文件的 `SHA256SUMS`）。先运行 `check-sessions.cmd`，再运行 `LiteRedis-Demo.exe`。同一测试用户启动安装版和便携版，按包内 [README.md](testdata/shared-sessions/README.md) 验证。模拟服务的 macOS 版已实际启动，按 RESP 读取 A/B 各 DB 0、2、5，六种类型和 TTL 均符合预期；Windows 版只做了交叉编译。源码运行命令：`go run ./testdata/shared-sessions`。
+2. 本机没有 Windows/WebView2；`LockFileEx`、原生双开、安装升级卸载及 PowerShell UI Automation 脚本都未执行。历史 `v0.9.0` 的 [Windows 锁测试](https://github.com/Heartfilia/LiteRedis/actions/runs/50010869489/job/154159902055) 仅对应已发布代码。手动试构建需工作流进入远程默认分支后从 Actions → Release → Run workflow 启动。检查四个构建产物组及 `checksums`，确认 `Create GitHub Release` 被跳过。
+3. 本机构建使用 Command Line Tools，未验证完整 Xcode 26+ 的 `Assets.car` 或 macOS 15、26 真机图标；Windows/Linux 原生标题栏、原生文件对话框和日期控件仍需对应平台复验。共享锁只协调遵守相同协议的进程，刷新按获焦触发，跨时点数据对比和迁移不提供原子快照。
+
+## 历史：2026-12-15 五项增量 · 本地工作区 b517e8d 之后
 
 本轮在 macOS arm64 上运行。Go 进程使用临时 HOME，取消 `LITEREDIS_TEST_REDIS7` / `LITEREDIS_TEST_REDIS3`，仅用测试替身、临时目录和本地模拟服务。浏览器使用 Playwright + 系统 Chrome + Wails mock。所有结果对应未提交的源码；未启动已安装客户端。
 

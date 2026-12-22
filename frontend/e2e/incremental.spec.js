@@ -78,7 +78,6 @@ test('focus refresh applies read-only metadata, not local services; dark English
     window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
       if (method === 'ListConnections') return async () => (await target.ListConnections()).map(c => ({ ...c, read_only: true, updated_at: 'v2' }))
       if (method === 'GetSettings') return async () => ({ ...await target.GetSettings(), revision: 1, language: 'en', local_api_enabled: true })
-      if (method === 'SyncConnections') return async db => { window.calls.push([method, db]); return [] }
       return target[method]
     } })
     window.dispatchEvent(new Event('focus'))
@@ -93,6 +92,58 @@ test('focus refresh applies read-only metadata, not local services; dark English
   await expect(modal).toContainText('9007199254740993')
   await expect(modal).toContainText('<1s')
   expect(await page.evaluate(() => window.calls.filter(c => /^(SyncConnections|ReadKeyForCompare|SelectDB|SaveSettings|SetTTL|Connect)$/.test(c[0])))).toEqual([
-    ['SyncConnections', { 'conn-dev': 0 }], ['ReadKeyForCompare', 'conn-dev', 0, expect.any(String)], ['ReadKeyForCompare', 'conn-dev', 3, expect.any(String)],
+    ['SyncConnections', { 'conn-dev': 0 }, { 'conn-dev': '' }], ['ReadKeyForCompare', 'conn-dev', 0, expect.any(String)], ['ReadKeyForCompare', 'conn-dev', 3, expect.any(String)],
   ])
+})
+
+test('cancelled DB change restores the selector; successful Console SELECT drops old keys and selection', async ({ page }) => {
+  await open(page)
+  const editor = page.locator('.string-editor textarea')
+  await editor.fill('working draft')
+  await page.locator('.db-select').selectOption('4')
+  await page.locator('.confirmation-cancel').click()
+  await expect(page.locator('.db-select')).toHaveValue('0')
+  await expect(editor).toHaveValue('working draft')
+  expect(await page.evaluate(() => window.calls.filter(c => c[0] === 'SelectDB'))).toHaveLength(0)
+  await editor.fill('original')
+  await page.locator('.tree-bulk-btn[title="多选模式"]').click()
+  await page.locator('.tree-scroll input[type=checkbox]').first().check()
+  await page.evaluate(() => window.dispatchEvent(new Event('literedis:open-overview')))
+  const command = page.locator('.console-input')
+  await command.fill('SELECT 4')
+  await command.press('Enter')
+  await expect(page.locator('.db-select')).toHaveValue('4')
+  await expect(command).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await expect(page.locator('.tree-scroll .leaf-row')).toHaveCount(0)
+  await expect(page.locator('.batch-bar')).toHaveCount(0)
+  expect(await page.evaluate(() => window.calls.filter(c => c[0] === 'ExecuteRedisCommand'))).toEqual([['ExecuteRedisCommand', 'conn-dev', 'SELECT 4']])
+})
+
+test('a standalone connection does not inherit the exact-only cluster search mode', async ({ page }) => {
+  await installWailsMock(page, { keyCount: 10, connections: [
+    { id: 'a', name: 'cluster', is_cluster: true, allow_cluster_scan: false, db: 0 },
+    { id: 'b', name: 'plain', db: 0 },
+  ] })
+  await page.goto('/')
+  await page.locator('.conn-main[title="cluster"]').click()
+  await expect(page.locator('.cluster-hint')).toBeVisible()
+  await page.locator('.conn-main[title="plain"]').click()
+  await expect(page.locator('.keep-label input')).not.toBeChecked()
+  await expect(page.locator('.tree-scroll .node-row').first()).toBeVisible()
+})
+
+test('sharing settings does not enable import if production protection changes during confirmation', async ({ page }) => {
+  await open(page)
+  await page.locator('.tree-bulk-btn[title="从 JSON 文件导入 key"]').click()
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await page.evaluate(async () => {
+    const { useConnectionsStore } = await import('/src/stores/connections.js')
+    const store = useConnectionsStore()
+    store.connections = store.connections.map(c => ({ ...c, environment: 'production', updated_at: 'new' }))
+  })
+  await page.locator('.confirmation-accept').click()
+  await expect(page.locator('.app-toast')).toContainText('重新选择')
+  expect(await page.evaluate(() => window.calls.filter(c => c[0] === 'ImportKeysFromFile'))).toHaveLength(0)
 })

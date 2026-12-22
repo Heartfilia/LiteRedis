@@ -65,6 +65,18 @@ func (m *ClientManager) nextOperationVersionLocked(id string) uint64 {
 
 // Connect 建立连接
 func (m *ClientManager) Connect(cfg config.ConnectionConfig) error {
+	return m.ConnectForDB(cfg, cfg.DB)
+}
+
+// ConnectForDB validates the selected DB before publishing a client. A separate
+// SELECT after Connect would briefly expose the saved default to concurrent
+// callers, including local API readers and writes from a still-mounted editor.
+func (m *ClientManager) ConnectForDB(cfg config.ConnectionConfig, db int) error {
+	if db < 0 || (cfg.IsCluster && db != 0) {
+		return fmt.Errorf("invalid DB index: %d", db)
+	}
+	defaultDB := cfg.DB
+	cfg.DB = db
 	if err := validateConnectionTransport(cfg); err != nil {
 		return err
 	}
@@ -187,7 +199,7 @@ func (m *ClientManager) Connect(cfg config.ConnectionConfig) error {
 		clusterDialer: clusterDialer,
 		forwardedAddr: redisAddr,
 		cfg:           cfg,
-		defaultDB:     cfg.DB,
+		defaultDB:     defaultDB,
 		currentDB:     cfg.DB,
 	}
 	m.mu.Lock()
@@ -216,14 +228,20 @@ func (m *ClientManager) Disconnect(id string) {
 
 // GetClient 获取指定连接的 Redis 客户端
 func (m *ClientManager) GetClient(id string) (redis.UniversalClient, error) {
+	client, _, err := m.GetClientAndDB(id)
+	return client, err
+}
+
+// GetClientAndDB keeps the pool and its paging scope from the same SELECT.
+func (m *ClientManager) GetClientAndDB(id string) (redis.UniversalClient, int, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	conn, ok := m.clients[id]
 	if !ok {
-		return nil, fmt.Errorf("connection %s not found or not connected", id)
+		return nil, 0, fmt.Errorf("connection %s not found or not connected", id)
 	}
-	return conn.client, nil
+	return conn.client, conn.currentDB, nil
 }
 
 // NewReadClientForDB 使用独立连接池选择 DB，不对共享连接执行 SELECT。
@@ -290,15 +308,20 @@ func (m *ClientManager) NewOperationClientForDB(id string, db int) (redis.Univer
 }
 
 func (m *ClientManager) GetConnectionState(id string) (config.ConnectionConfig, int, error) {
+	_, cfg, db, err := m.GetClientState(id)
+	return cfg, db, err
+}
+
+func (m *ClientManager) GetClientState(id string) (redis.UniversalClient, config.ConnectionConfig, int, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	conn, ok := m.clients[id]
 	if !ok {
-		return config.ConnectionConfig{}, 0, fmt.Errorf("connection %s not found or not connected", id)
+		return nil, config.ConnectionConfig{}, 0, fmt.Errorf("connection %s not found or not connected", id)
 	}
 	// 深拷贝，避免暴露共享的 ClusterAddrs / SSH 指针
-	return cloneActiveConnection(conn).cfg, conn.currentDB, nil
+	return conn.client, cloneActiveConnection(conn).cfg, conn.currentDB, nil
 }
 
 func (m *ClientManager) SetCurrentDB(id string, db int) error {

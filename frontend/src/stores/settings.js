@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import { getSettings, saveSettings } from '../api/wails.js'
+import { getSettings, saveSettings, markVersionSeen } from '../api/wails.js'
+import { releaseKey } from '../utils/releaseNotes.js'
 import { setLanguage } from '../i18n/index.js'
 import { useWorkspaceStore } from './workspace.js'
 import { configResult } from '../utils/configSync.js'
@@ -72,8 +73,7 @@ export const useSettingsStore = defineStore('settings', {
     localApiAuthDisabled: false,
     proxyEnabled: false,
     proxyUrl: '',
-    // 已看过更新说明的版本号，用于每个版本只弹一次「更新内容」
-    lastSeenVersion: '',
+    openedReleaseNotes: {},
     // 是否已看过首次使用向导
     onboardingDone: false,
     // 顶部连接标签栏，默认关闭（和没有标签栏之前一样从左侧切换）
@@ -151,7 +151,9 @@ export const useSettingsStore = defineStore('settings', {
         this.localApiAuthDisabled = s.local_api_auth_disabled === true
         this.proxyEnabled = !!s.proxy_enabled
         this.proxyUrl = s.proxy_url || ''
-        this.lastSeenVersion = s.last_seen_version || ''
+        this.openedReleaseNotes = { ...s.opened_release_notes }
+        const previous = releaseKey(s.last_seen_version)
+        if (previous) this.openedReleaseNotes[previous] = true
         this.onboardingDone = s.onboarding_done === true
         this.connectionTabsEnabled = s.connection_tabs_enabled === true
         setLanguage(this.language)
@@ -159,6 +161,28 @@ export const useSettingsStore = defineStore('settings', {
       } catch (e) {
         console.error('load settings failed', e)
       }
+    },
+
+    hasOpenedNotes(version) {
+      const key = releaseKey(version)
+      if (this.openedReleaseNotes[key] === true) return true
+      try { return localStorage.getItem(`liteRedis_openedNotes:${key}`) === '1' }
+      catch { return false }
+    },
+
+    // Call only once real content is ready. A second process may have opened
+    // the same notes since load(); the shared store decides who shows them.
+    async openNotesOnce(version) {
+      const key = releaseKey(version)
+      if (!key || /^dev$/i.test(key) || this.hasOpenedNotes(version)) return false
+      let result
+      try { result = await markVersionSeen(version) } catch { /* use the local fallback below */ }
+      if (!result?.success) {
+        // A busy or unwritable config file must not cause a popup on every launch.
+        try { localStorage.setItem(`liteRedis_openedNotes:${key}`, '1') } catch { /* storage unavailable */ }
+      }
+      this.openedReleaseNotes[key] = true
+      return result?.code !== 'already_seen'
     },
 
     async save(values) {

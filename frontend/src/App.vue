@@ -41,7 +41,7 @@
       :version="whatsNew.version"
       :body="getLocalReleaseNotes(whatsNew.version, lang)?.body || whatsNew.body"
       :url="whatsNew.url"
-      @close="closeWhatsNew"
+      @close="showWhatsNew = false"
     />
     <Teleport to="body">
       <!-- 护眼模式：整屏叠一层淡绿，把所有白底面板统一压成柔和的绿调 -->
@@ -79,7 +79,7 @@ import { useSSHProfilesStore } from './stores/sshProfiles.js'
 import { useSettingsStore } from './stores/settings.js'
 import { useUpdateStore } from './stores/update.js'
 import { useWorkspaceStore } from './stores/workspace.js'
-import { getAppVersion, getReleaseNotes, markVersionSeen, completeOnboarding, closeApp, frontendReady } from './api/wails.js'
+import { getAppVersion, getReleaseNotes, completeOnboarding, closeApp, frontendReady } from './api/wails.js'
 import { EventsOn } from '../wailsjs/runtime/runtime.js'
 import { confirmDiscardEdits, hasUnsavedEdits, hasSavingEdits } from './utils/editSafety.js'
 import OperationTasks from './components/common/OperationTasks.vue'
@@ -87,7 +87,7 @@ import ConfirmationDialog from './components/common/ConfirmationDialog.vue'
 import { askConfirmation, confirmation } from './utils/confirm.js'
 import { uncertainWrites, acknowledgeWrite } from './utils/writeSafety.js'
 import { useI18n } from './i18n/index.js'
-import { getLocalReleaseNotes } from './utils/releaseNotes.js'
+import { getLocalReleaseNotes, releaseKey } from './utils/releaseNotes.js'
 
 const connectionsStore = useConnectionsStore()
 const sshProfilesStore = useSSHProfilesStore()
@@ -183,59 +183,23 @@ provide('openDiagnostics', () => { showDiagnostics.value = true })
 const showWhatsNew = ref(false)
 const whatsNew = ref({ version: '', body: '', url: '' })
 
-// 版本号归一化：去掉前缀 v，便于和 changelog 里的 key 对应
-function notesKey(version) {
-  return String(version || '').replace(/^v/i, '').trim()
-}
-
 async function maybeShowWhatsNew() {
-  let version = ''
   try {
-    version = String((await getAppVersion()) || '').trim()
-  } catch (e) {
-    return
-  }
-  // 开发版（编译期 AppVersion 为 dev）：每次启动都弹，方便确认文案和样式
-  if (!version || version.toLowerCase() === 'dev') {
-    const body = getLocalReleaseNotes(version, lang.value)?.body
-    if (!body) return
-    whatsNew.value = { version: '', body, url: '' }
-    showWhatsNew.value = true
-    return
-  }
-  if (settingsStore.lastSeenVersion === version) return
-  // 本地 changelog 优先，不受网络与 GitHub 限流影响
-  const localNotes = getLocalReleaseNotes(version, lang.value)
-  if (localNotes) {
-    whatsNew.value = {
-      version: notesKey(version),
-      body: localNotes.body,
-      url: localNotes.url,
+    const version = String((await getAppVersion()) || '').trim()
+    const preview = !version || /^dev$/i.test(version)
+    if (!preview && settingsStore.hasOpenedNotes(version)) return
+    let notes = getLocalReleaseNotes(version, lang.value)
+    if (!notes) {
+      notes = await getReleaseNotes(version)
+      if (!notes?.found || !String(notes.body || '').trim()) return
     }
+    // Only dev previews repeat. Record the opening before showing the dialog,
+    // so quitting with it still open does not re-trigger it on restart.
+    if (!preview && !await settingsStore.openNotesOnce(version)) return
+    whatsNew.value = { version: preview ? '' : releaseKey(version), body: notes.body, url: notes.url || '' }
     showWhatsNew.value = true
-    return
-  }
-  try {
-    const notes = await getReleaseNotes(version)
-    // 拉不到说明就什么都不做，也不标记版本，下次启动继续尝试
-    if (!notes || !notes.found || !String(notes.body || '').trim()) return
-    whatsNew.value = { version, body: notes.body, url: notes.url || '' }
-    showWhatsNew.value = true
-  } catch (e) {
-    // 静默失败，不打扰用户
-  }
-}
-
-async function closeWhatsNew() {
-  showWhatsNew.value = false
-  const version = whatsNew.value.version
-  // 开发预览不记录，下次启动继续弹
-  if (!version) return
-  try {
-    await markVersionSeen(version)
-    settingsStore.lastSeenVersion = version
-  } catch (e) {
-    // 写失败最多下次再弹一次，不影响使用
+  } catch {
+    // No notes available: leave the version eligible for a later launch.
   }
 }
 
@@ -289,6 +253,8 @@ onMounted(async () => {
   document.addEventListener('contextmenu', suppressContextMenu)
   window.addEventListener('literedis:command-palette', togglePalette)
   window.addEventListener('literedis:open-diagnostics', openDiagnostics)
+  // A failed migration must not look like an empty installation.
+  if (!settingsStore.loaded || connectionsStore.error) return
   // 新用户先看引导；已经弹过引导就不再叠加「更新内容」弹窗
   const welcomed = await maybeShowWelcome()
   if (!welcomed) maybeShowWhatsNew()

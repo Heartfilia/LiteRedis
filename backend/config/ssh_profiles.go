@@ -145,6 +145,16 @@ func SaveSSHProfile(profile SSHProfile) (SSHProfile, error) {
 			}
 			profile.UpdatedAt = nextUpdatedAt(existing.UpdatedAt)
 			profile.CreatedAt = existing.CreatedAt
+			// A connection form (or Connect action) based on the old tunnel must
+			// become stale too. Renaming the account alone changes no transport.
+			if existing.SSH != profile.SSH {
+				for j := range store.Connections {
+					conn := &store.Connections[j]
+					if conn.SSHEnabled && conn.SSHProfileID == profile.ID {
+						conn.UpdatedAt = nextUpdatedAt(conn.UpdatedAt)
+					}
+				}
+			}
 			store.SSHProfiles[i] = profile
 			return profile, saveStore(store)
 		}
@@ -159,7 +169,7 @@ func SaveSSHProfile(profile SSHProfile) (SSHProfile, error) {
 	return profile, saveStore(store)
 }
 
-func DeleteSSHProfile(id string) error {
+func DeleteSSHProfile(id string, updatedAt time.Time) error {
 	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
@@ -172,9 +182,12 @@ func DeleteSSHProfile(id string) error {
 	}
 	for i, profile := range store.SSHProfiles {
 		if profile.ID == id {
+			if !profile.UpdatedAt.Equal(updatedAt) {
+				return errStaleConfig
+			}
 			store.SSHProfiles = append(store.SSHProfiles[:i], store.SSHProfiles[i+1:]...)
 			return saveStore(store)
 		}
 	}
-	return fmt.Errorf("SSH account no longer exists")
+	return errStaleConfig
 }

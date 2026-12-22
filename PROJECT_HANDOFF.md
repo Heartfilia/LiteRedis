@@ -1,8 +1,22 @@
 # LiteRedis 项目交接说明
 
-最后更新：2026-12-16
+最后更新：2026-12-22
 
-## 当前进度：v0.8.5 正式版定版，暂停新增功能
+## 当前进度：v0.9.1 定版
+
+本批基于 `v0.9.0`，已将配置迁移、自动更新清理、发布说明去重、macOS 图标和共享工作区修复定版到 `frontend/src/changelog.js` 的 `0.9.1` 中英文条目。用户授权此批推送 main 后打并推送 `v0.9.1`。发布状态以 GitHub Actions 和 Release 页面为准，以下为定版前的本地记录。
+
+## 历史：v0.9.0 后可靠性修复、双开验收包和 P2-02
+
+正式基线 `18be629`（`v0.9.0`）。保留工作区已有图标改动，新增可靠性修复、测试和手动试构建，全部仅在本地。先读 `AGENTS.md`、`ACCEPTANCE.md` 顶部及 `FEATURE_ROADMAP.md` 当前队列；以下旧记录只作历史参考。不要 reset、clean 或只复制已跟踪差异；图标生成脚本、摘要校验、双进程及双窗口测试、`testdata/shared-sessions/` 均有未跟踪内容。
+
+- 共享配置：`SyncConnections(previousDB, versions)` 在同一快照内协调客户端并返回列表。`Connect(id, updatedAt, sessionDB)` 中 `-1` 表示默认 DB，已有会话直接建立指定 DB 的连接；`ImportKeysFromFile` 在选择文件后重读配置并检查原客户端和 DB。连接与 SSH 删除在短锁内比对原版本。Wails 三个绑定文件已重新核对。
+- 最新工程包 `0.9.0-local.migration.20261222.163602`：首次启动按文件补齐 `~/.literedis/config/` 与 `~/.literedis/logs/`，已有文件优先，旧文件留存，完成后不再同步旧目录。保留 `backend/config/storage.go` 和 `storage_test.go`。Windows 使用 `%USERPROFILE%\.literedis\`，测试要同时隔离 `USERPROFILE`、`APPDATA`。Go 全量 513 通过、5 跳过，迁移专项 race 29 通过；前端单测 189、浏览器专项 36 通过。最新摘要见 `ACCEPTANCE.md`。
+- `0.9.0-local.updates.20261222.151937`：自动升级下载目录迁到 `~/.literedis/updates/`，每次更新独立占用，成功清理旧程序及本批下载。`update_workspace.go` 及新增的两份更新测试文件需随工作区保留。Go 全量 504 通过、5 跳过，升级专项 race 16 通过，临时 DMG 替换和失败回滚已验证。测试入口与摘要见 `ACCEPTANCE.md`。
+- 上一批 `0.9.0-local.notes.20261221.165458` 包含共享配置修复。更新日志按去掉 `v`/`V` 的完整版本号记录在 `settings.opened_release_notes`，兼容原 `last_seen_version`。日志可显示时即在短锁内判重、落盘，设置页仍可重看。Go 全量及 race 各 497 通过、5 跳过；前端 189 通过；更新日志、设置与双窗口浏览器专项 23 通过。
+- 下一步：在干净 Windows 测试环境核验 `LockFileEx`、安装版与便携版 WebView2 双开。P2-02 需工作流在远程可用后才可试跑。未经明确授权不提交、推送、打标签、发布、覆盖安装、访问真实配置或 Redis。后续滚动顺序见路线图，先 P1-02。新增用户可见改动已记在双语 pending，未定下个正式版本号。
+
+## 历史：v0.8.5 正式版定版，暂停新增功能
 
 用户确认将 `v0.8.5-beta.4`（`3ae56f5`）和已本地验证的 P0-01～03 一起发布为 `v0.8.5`，先推送 main 再打标签。双语说明已并入 `frontend/src/changelog.js` 的 `0.8.5` 条目。后续工作以 `FEATURE_ROADMAP.md` 顶部队列与开发记录为准，等待用户恢复开发。下方历史进度与推送授权不适用于新一轮。
 

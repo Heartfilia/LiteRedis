@@ -14,7 +14,7 @@ func setupTestKnownHosts(t *testing.T) {
 	t.Helper()
 	setKnownHostsPathForTest(filepath.Join(t.TempDir(), "ssh_known_hosts.json"))
 	t.Cleanup(func() {
-		setKnownHostsPathForTest(filepath.Join(os.TempDir(), "LiteRedis", "ssh_known_hosts.json"))
+		setKnownHostsPathForTest("")
 	})
 }
 
@@ -94,7 +94,7 @@ func TestTOFUCorruptedFileFailsClosed(t *testing.T) {
 	}
 	setKnownHostsPathForTest(path)
 	t.Cleanup(func() {
-		setKnownHostsPathForTest(filepath.Join(os.TempDir(), "LiteRedis", "ssh_known_hosts.json"))
+		setKnownHostsPathForTest("")
 	})
 
 	key := testPublicKey(t)

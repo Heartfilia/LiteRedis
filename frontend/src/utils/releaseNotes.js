@@ -10,8 +10,8 @@ function isLocalVersion(version) {
   return !version || /^dev$/i.test(version) || /-local(?:$|[.+-])/i.test(version)
 }
 
-function releaseKey(version) {
-  return version.replace(/^v/i, '')
+export function releaseKey(version) {
+  return versionLabel(version).replace(/^v/i, '')
 }
 
 function translatedBody(notes, language) {

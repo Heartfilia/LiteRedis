@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -17,31 +16,36 @@ import (
 
 var (
 	storeMu    sync.Mutex
-	configPath string
+	configPath string // optional isolated store override for tests
 )
 
-func init() {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		dir = os.TempDir()
+func storeLocation() (string, error) {
+	if configPath != "" {
+		return configPath, nil
 	}
-	appDir := filepath.Join(dir, "LiteRedis")
-	if err := os.MkdirAll(appDir, 0700); err != nil {
-		// fallback to temp
-		appDir = os.TempDir()
-	}
-	configPath = filepath.Join(appDir, "connections.json")
+	return storageFile("connections.json")
 }
 
 // ConfigPath 配置文件路径（诊断页展示、排查问题时用）
 func ConfigPath() string {
-	return configPath
+	path, _ := storeLocation()
+	return path
 }
 
 // loadStore 从磁盘读取配置（不加锁，调用方负责）
 func loadStore() (*ConfigStore, error) {
+	configPath, err := storeLocation()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := regularFileExists(configPath); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(configPath)
 	if os.IsNotExist(err) {
+		if err := checkInterruptedSave(configPath); err != nil {
+			return nil, err
+		}
 		return &ConfigStore{Version: 1, Connections: []ConnectionConfig{}, Settings: DefaultSettings()}, nil
 	}
 	if err != nil {
@@ -50,22 +54,35 @@ func loadStore() (*ConfigStore, error) {
 	if err := secureConfigPermissions(configPath); err != nil {
 		return nil, fmt.Errorf("secure config permissions: %w", err)
 	}
-	var store ConfigStore
-	if err := json.Unmarshal(data, &store); err != nil {
+	// Fill absent preferences without losing language, revision or history.
+	defaults := DefaultSettings()
+	store := ConfigStore{Settings: defaults}
+	store.Settings.KeyScanCount = 0
+	store.Settings.SearchHistoryLimit = 0
+	store.Settings.LocalAPIPort = 0
+	if err := decodeConfig(data, &store); err != nil {
 		backupPath, backupErr := backupCorruptStore(data)
 		if backupErr != nil {
 			return nil, fmt.Errorf("invalid config JSON at %s: %w (backup failed: %v)", configPath, err, backupErr)
 		}
 		return nil, fmt.Errorf("invalid config JSON at %s; original preserved and backup saved to %s: %w", configPath, backupPath, err)
 	}
-	// 迁移：若旧数据没有 Settings 字段，补默认值
 	if store.Settings.KeyScanCount == 0 || store.Settings.SearchHistoryLimit == 0 {
-		store.Settings = DefaultSettings()
+		// Older partial settings previously used safe defaults for local access.
+		store.Settings.LocalAPIEnabled = false
+		store.Settings.LocalAPIRedisEnabled = false
+		store.Settings.LocalAPIAuthDisabled = false
+		if store.Settings.KeyScanCount == 0 {
+			store.Settings.KeyScanCount = defaults.KeyScanCount
+		}
+		if store.Settings.SearchHistoryLimit == 0 {
+			store.Settings.SearchHistoryLimit = defaults.SearchHistoryLimit
+		}
 	}
 	// 旧配置缺少本地 API 字段（port 未配置过为 0）：按默认关闭处理，需要用户显式开启
 	if store.Settings.LocalAPIPort == 0 {
 		store.Settings.LocalAPIEnabled = false
-		store.Settings.LocalAPIPort = DefaultSettings().LocalAPIPort
+		store.Settings.LocalAPIPort = defaults.LocalAPIPort
 	}
 	// 一次性迁移（保存设置时打标，之后不再执行）：
 	// 1. 历史默认的每页 20 条提到 200
@@ -119,6 +136,7 @@ func ensureUniqueConnectionNames(store *ConfigStore) {
 }
 
 func backupCorruptStore(data []byte) (string, error) {
+	configPath := ConfigPath()
 	modifiedAt := time.Now()
 	if info, err := os.Stat(configPath); err == nil {
 		modifiedAt = info.ModTime()
@@ -139,6 +157,10 @@ func backupCorruptStore(data []byte) (string, error) {
 
 // saveStore 写入磁盘（不加锁，调用方负责）
 func saveStore(store *ConfigStore) error {
+	configPath, err := storeLocation()
+	if err != nil {
+		return err
+	}
 	for i := range store.Connections {
 		environment, err := NormalizeConnectionEnvironment(store.Connections[i].Environment)
 		if err != nil {
@@ -349,22 +371,25 @@ func ReorderConnections(items []ConnectionOrderItem) error {
 	return saveStore(store)
 }
 
-// DeleteConnection 删除连接配置
-func DeleteConnection(id string) error {
+// Check the version inside the same lock as the deletion. A context menu
+// can outlive both a focus refresh and changes made by another instance.
+func DeleteConnection(id string, updatedAt time.Time) error {
 	store, release, err := beginStoreUpdate()
 	if err != nil {
 		return err
 	}
 	defer release()
 
-	newConns := store.Connections[:0]
-	for _, c := range store.Connections {
-		if c.ID != id {
-			newConns = append(newConns, c)
+	for i, c := range store.Connections {
+		if c.ID == id {
+			if !c.UpdatedAt.Equal(updatedAt) {
+				return errStaleConfig
+			}
+			store.Connections = append(store.Connections[:i], store.Connections[i+1:]...)
+			return saveStore(store)
 		}
 	}
-	store.Connections = newConns
-	return saveStore(store)
+	return errStaleConfig
 }
 
 // GetConnection 通过 ID 获取连接配置
@@ -493,6 +518,7 @@ func SaveSettings(s AppSettings) error {
 	}
 	// 独立写入的字段总是保留磁盘最新值，不能被旧设置快照回退。
 	s.LastSeenVersion = store.Settings.LastSeenVersion
+	s.OpenedReleaseNotes = store.Settings.OpenedReleaseNotes
 	s.OnboardingDone = store.Settings.OnboardingDone
 	s.CommandHistory = store.Settings.CommandHistory
 	store.Settings = s
@@ -513,20 +539,42 @@ func MarkOnboardingDone() error {
 	return saveStore(store)
 }
 
-// MarkVersionSeen 记录用户已经看过某个版本的更新说明（每个版本只提示一次）
-func MarkVersionSeen(version string) error {
-	version = strings.TrimSpace(version)
-	if version == "" {
-		return nil
+func releaseNotesKey(version string) string {
+	key := strings.TrimSpace(version)
+	if strings.HasPrefix(key, "v") || strings.HasPrefix(key, "V") {
+		key = key[1:]
+	}
+	return key
+}
+
+// MarkVersionSeen checks and records the opening under one interprocess lock.
+// Only the first caller with displayable notes should open the automatic dialog.
+func MarkVersionSeen(version string) (bool, error) {
+	key := releaseNotesKey(version)
+	if key == "" || strings.EqualFold(key, "dev") {
+		return false, nil
 	}
 	store, release, err := beginStoreUpdate()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer release()
-	if store.Settings.LastSeenVersion == version {
-		return nil
+	s := &store.Settings
+	previous := releaseNotesKey(s.LastSeenVersion)
+	if previous == key || s.OpenedReleaseNotes[key] {
+		return false, nil
 	}
-	store.Settings.LastSeenVersion = version
-	return saveStore(store)
+	if s.OpenedReleaseNotes == nil {
+		s.OpenedReleaseNotes = make(map[string]bool)
+	}
+	// Migrate the legacy marker before replacing it, including unprefixed tags.
+	if previous != "" {
+		s.OpenedReleaseNotes[previous] = true
+	}
+	s.OpenedReleaseNotes[key] = true
+	s.LastSeenVersion = strings.TrimSpace(version)
+	if err := saveStore(store); err != nil {
+		return false, err
+	}
+	return true, nil
 }

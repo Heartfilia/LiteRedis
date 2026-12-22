@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -393,6 +394,35 @@ func TestInfoEndpointToleratesAppParamSuffix(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if strings.TrimSpace(string(body)) != "value1" {
 		t.Fatalf("body = %q, want value1", body)
+	}
+}
+
+func TestUnreadableTokenIsNotSilentlyReplaced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api_token")
+	setTokenFilePathForTest(path)
+	t.Cleanup(func() { setTokenFilePathForTest("") })
+	if err := os.WriteFile(path, []byte("incomplete"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(NewKeyRegistry())
+	defer srv.Stop()
+	if err := srv.Start(0); err == nil || srv.IsRunning() || srv.Token() != "" {
+		t.Fatal("invalid token was treated as a fresh install")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "incomplete" {
+		t.Fatal("invalid token was overwritten", err)
+	}
+}
+
+func TestFirstStartKeepsTokenCreatedByOtherInstance(t *testing.T) {
+	setTokenFilePathForTest(filepath.Join(t.TempDir(), "api_token"))
+	t.Cleanup(func() { setTokenFilePathForTest("") })
+	a, b := NewServer(NewKeyRegistry()), NewServer(NewKeyRegistry())
+	if err := a.ensureToken(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ensureToken(); err != nil || a.Token() == "" || b.Token() != a.Token() {
+		t.Fatal("second process replaced the first token", err)
 	}
 }
 
