@@ -162,12 +162,10 @@ func TestCleanupStaleUpdateDirs(t *testing.T) {
 	if err := cleanupStaleUpdateDirs(root, now.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{oldCurrent, oldLegacy} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("stale update directory still exists: %s", path)
-		}
+	if _, err := os.Stat(oldCurrent); !os.IsNotExist(err) {
+		t.Fatalf("stale update directory still exists: %s", oldCurrent)
 	}
-	for _, path := range []string{recent, unrelated} {
+	for _, path := range []string{recent, unrelated, oldLegacy} {
 		if _, err := os.Stat(filepath.Join(path, windowsPortable)); err != nil {
 			t.Fatalf("directory was removed unexpectedly: %s: %v", path, err)
 		}

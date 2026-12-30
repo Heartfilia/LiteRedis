@@ -1,19 +1,16 @@
 package config
 
 import (
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
-	"testing/iotest"
 )
 
 // Reset the lazy resolver only in these serial tests to simulate new launches.
-func migrationHome(t *testing.T) (string, string) {
+func isolatedStorageHome(t *testing.T) (string, string) {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "Test 用户")
 	if err := os.Mkdir(home, 0700); err != nil {
@@ -42,8 +39,52 @@ func writeFixture(t *testing.T, path, data string) {
 	}
 }
 
-func TestSharedMigrationPreservesFilesAndUsesOnlyNewHome(t *testing.T) {
-	legacy, home := migrationHome(t)
+func TestSharedStorageIgnoresOldDirectoryOnFirstLaunch(t *testing.T) {
+	legacy, home := isolatedStorageHome(t)
+	files := map[string]string{
+		"connections.json":         `{"connections":[{"id":"old"}],"settings":{"last_seen_version":"v0.9.1"}}`,
+		"window.json":              `{"x":42,"width":1500,"height":900}`,
+		"api_token":                strings.Repeat("a", 32),
+		"ssh_known_hosts.json":     `{"hosts":{"old:22":{"fingerprint":"old"}}}`,
+		"connection-debug.log":     "old log",
+		"connection-debug.log.old": "old backup",
+	}
+	for name, content := range files {
+		writeFixture(t, filepath.Join(legacy, name), content)
+	}
+	if list, err := ListConnections(); err != nil || len(list) != 0 {
+		t.Fatalf("new home should start empty: %v", err)
+	}
+	if settings, err := GetSettings(); err != nil || settings.LastSeenVersion != "" || LoadWindowState().X != -1 {
+		t.Fatal("inherited legacy preferences", err)
+	}
+	for _, name := range []string{"connections.json", "window.json", "api_token", "ssh_known_hosts.json", ".migrated-v1"} {
+		if _, err := os.Lstat(filepath.Join(home, "config", name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected file in new home: %s", name)
+		}
+	}
+	if _, err := SaveConnection(ConnectionConfig{Name: "current", Host: "current.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	AppendDebugLog("current log")
+	if data, err := os.ReadFile(DebugLogPath()); err != nil || strings.Contains(string(data), "old log") || !strings.Contains(string(data), "current log") {
+		t.Fatal("unexpected debug log", err)
+	}
+	if _, err := os.Stat(DebugLogPath() + ".old"); !os.IsNotExist(err) {
+		t.Fatal("old log backup was imported")
+	}
+	if _, err := os.Lstat(filepath.Join(legacy, "connections.json.lock")); !os.IsNotExist(err) {
+		t.Fatal("legacy lock created")
+	}
+	for name, content := range files {
+		if data, err := os.ReadFile(filepath.Join(legacy, name)); err != nil || string(data) != content {
+			t.Fatal("original changed", name, err)
+		}
+	}
+}
+
+func TestSharedStorageUsesExistingFilesWithoutMarker(t *testing.T) {
+	legacy, home := isolatedStorageHome(t)
 	files := map[string]string{
 		"connections.json": `{"version":1,"connections":[{"id":"shared","name":"before","read_only":true,"ssh_enabled":true,"ssh_profile_id":"jump"}],
 			"ssh_profiles":[{"id":"jump","name":"ssh","ssh":{"host":"jump.invalid","private_key_path":"/fixture/key"}}],
@@ -56,33 +97,22 @@ func TestSharedMigrationPreservesFilesAndUsesOnlyNewHome(t *testing.T) {
 		"connection-debug.log.old": "prior rotation\n",
 	}
 	for name, content := range files {
-		writeFixture(t, filepath.Join(legacy, name), content)
-	}
-	writeFixture(t, filepath.Join(legacy, "connections.json.lock"), "legacy lock")
-	writeFixture(t, filepath.Join(legacy, "unrelated"), "leave here")
-	writeFixture(t, filepath.Join(home, "updates", "keep"), "unrelated")
-	if ConfigPath() != filepath.Join(home, "config", "connections.json") || DebugLogPath() != filepath.Join(home, "logs", "connection-debug.log") {
-		t.Fatal("diagnostics do not report migrated paths")
-	}
-	for name, content := range files {
 		folder := "config"
 		if strings.HasPrefix(name, "connection-debug") {
 			folder = "logs"
 		}
-		dst := filepath.Join(home, folder, name)
-		if data, err := os.ReadFile(dst); err != nil || string(data) != content {
-			t.Fatalf("copy of %s differs: %v", name, err)
-		}
-		info, err := os.Stat(dst)
-		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
-			t.Fatal("insecure copy of", name, err)
-		}
+		writeFixture(t, filepath.Join(home, folder, name), content)
 	}
-	if data, err := os.ReadFile(ConfigPath() + ".lock"); err != nil || len(data) != 0 {
-		t.Fatal("lock must be newly created")
+	writeFixture(t, filepath.Join(legacy, "api_token"), strings.Repeat("b", 32))
+	// Even a non-file at the obsolete marker path must not block loading.
+	if err := os.Mkdir(filepath.Join(home, "config", ".migrated-v1"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(home, "config", "unrelated")); !os.IsNotExist(err) {
-		t.Fatal("unrelated legacy file copied")
+	if ConfigPath() != filepath.Join(home, "config", "connections.json") || DebugLogPath() != filepath.Join(home, "logs", "connection-debug.log") {
+		t.Fatal("diagnostics do not report home paths")
+	}
+	if path, err := KnownHostsPath(); err != nil || path != filepath.Join(home, "config", "ssh_known_hosts.json") {
+		t.Fatal("unexpected SSH host path", err)
 	}
 	conn, err := GetConnection("shared")
 	if err != nil || conn == nil || !conn.ReadOnly || conn.SSH == nil || conn.SSH.PrivateKeyPath != "/fixture/key" {
@@ -96,7 +126,7 @@ func TestSharedMigrationPreservesFilesAndUsesOnlyNewHome(t *testing.T) {
 		t.Fatal("partial settings lost safe defaults")
 	}
 	if first, err := MarkVersionSeen("v0.9.0"); first || err != nil {
-		t.Fatal("migrated release notes reopened", err)
+		t.Fatal("previously opened release notes reopened", err)
 	}
 	ws := LoadWindowState()
 	if ws.X != 42 || ws.Width != 1420 {
@@ -110,11 +140,6 @@ func TestSharedMigrationPreservesFilesAndUsesOnlyNewHome(t *testing.T) {
 	if err := DeleteConnection(conn.ID, conn.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range files {
-		if data, err := os.ReadFile(filepath.Join(legacy, name)); err != nil || string(data) != content {
-			t.Fatal("original changed", name, err)
-		}
-	}
 	if err := os.Remove(filepath.Join(home, "config", "api_token")); err != nil {
 		t.Fatal(err)
 	}
@@ -127,13 +152,10 @@ func TestSharedMigrationPreservesFilesAndUsesOnlyNewHome(t *testing.T) {
 	}
 }
 
-func TestSharedMigrationKeepsExistingFilesAndResumes(t *testing.T) {
-	legacy, home := migrationHome(t)
+func TestSharedStorageRejectsInvalidFilesIndependently(t *testing.T) {
+	_, home := isolatedStorageHome(t)
 	dir := filepath.Join(home, "config")
 	writeFixture(t, filepath.Join(dir, "connections.json"), `{"connections":[{"id":"new"}]}`)
-	writeFixture(t, filepath.Join(legacy, "connections.json"), `{"connections":[{"id":"old"}]}`)
-	writeFixture(t, filepath.Join(legacy, "api_token"), strings.Repeat("a", 32))
-	writeFixture(t, filepath.Join(legacy, "window.json"), `{"width":1500,"height":900}`)
 	if err := os.Mkdir(filepath.Join(dir, "window.json"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -143,39 +165,18 @@ func TestSharedMigrationKeepsExistingFilesAndResumes(t *testing.T) {
 	if err := SaveWindowState(WindowState{}); err == nil {
 		t.Fatal("blocked destination was treated as a new file")
 	}
-	if _, err := os.Stat(filepath.Join(dir, migrationMarker)); !os.IsNotExist(err) {
-		t.Fatal("partial migration marked complete")
-	}
-	if err := os.Remove(filepath.Join(dir, "window.json")); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, filepath.Join(legacy, "api_token"), strings.Repeat("b", 32))
-	userStorage = sync.OnceValue(prepareStorage)
-	if LoadWindowState().Width != 1500 {
-		t.Fatal("missing file was not retried")
-	}
-	path, err := APITokenPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(path); err != nil || string(data) != strings.Repeat("a", 32) {
-		t.Fatal("retry replaced an already migrated file")
-	}
 }
 
-func TestSharedMigrationDoesNotOverwriteDamagedStore(t *testing.T) {
-	for _, location := range []string{"legacy", "current", "interrupted-save"} {
+func TestSharedStorageDoesNotOverwriteDamagedStore(t *testing.T) {
+	for _, location := range []string{"current", "interrupted-save"} {
 		t.Run(location, func(t *testing.T) {
-			legacy, home := migrationHome(t)
+			legacy, home := isolatedStorageHome(t)
 			old := filepath.Join(legacy, "connections.json")
 			current := filepath.Join(home, "config", "connections.json")
-			broken := old
-			if location != "legacy" {
-				writeFixture(t, old, `{"connections":[{"id":"old"}]}`)
-				broken = current
-				if location == "interrupted-save" {
-					broken += ".replacing.bak"
-				}
+			writeFixture(t, old, `{"connections":[{"id":"old"}]}`)
+			broken := current
+			if location == "interrupted-save" {
+				broken += ".replacing.bak"
 			}
 			writeFixture(t, broken, `{"connections":`)
 			if _, err := SaveConnection(ConnectionConfig{Name: "blocked"}); err == nil {
@@ -186,28 +187,26 @@ func TestSharedMigrationDoesNotOverwriteDamagedStore(t *testing.T) {
 			}
 			if broken != current {
 				if _, err := os.Stat(current); !os.IsNotExist(err) {
-					t.Fatal("unexpected file after failed migration")
+					t.Fatal("unexpected file after interrupted save")
 				}
 			}
 		})
 	}
 }
 
-func TestSharedMigrationCopyIsAllOrNothing(t *testing.T) {
+func TestSharedStorageTokenCreationDoesNotClobber(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "api_token")
-	failure := errors.New("simulated read failure")
-	if err := copyMissingFile(io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(failure)), dst); !errors.Is(err, failure) {
-		t.Fatal("missing copy error", err)
-	}
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-		t.Fatal("partial credentials were left behind")
-	}
-	writeFixture(t, dst, "created by a different writer")
-	if err := copyMissingFile(strings.NewReader("legacy"), dst); err != nil {
+	if err := CreateTokenIfMissing(dst, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(dst); err != nil || string(data) != "created by a different writer" {
-		t.Fatal("migration replaced a concurrent save")
+	if err := CreateTokenIfMissing(dst, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "first\n" {
+		t.Fatal("replaced a concurrent save")
+	}
+	if info, err := os.Stat(dst); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
+		t.Fatal("insecure token permissions", err)
 	}
 }

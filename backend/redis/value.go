@@ -217,6 +217,14 @@ func readListWindow(ctx context.Context, client redis.UniversalClient, scope, ke
 // GetValue 读取 key 的部分内容。keyType 由前端提供（key 列表里已知），
 // 用它可以把 TTL / 总数 / 数据合并成一次往返；为空或类型不符时退回探测路径。
 func GetValue(ctx context.Context, client redis.UniversalClient, key string, settings config.AppSettings, cursor uint64, offset int, zsetSort, streamStart, scope, keyType string) (config.KeyValue, error) {
+	// A search-result jump reads exactly one fresh list page. Do not reuse
+	// the normal 500-item sequential cache or probe a replacement type.
+	if keyType == "list-window" {
+		if offset < 0 || offset >= valueMaxItems {
+			return config.KeyValue{}, errors.New("invalid list search offset")
+		}
+		return getValueKnownType(ctx, client, key, keyType, settings, cursor, offset, zsetSort, scope)
+	}
 	if keyType != "" {
 		kv, err := getValueKnownType(ctx, client, key, keyType, settings, cursor, offset, zsetSort, scope)
 		if err == nil {

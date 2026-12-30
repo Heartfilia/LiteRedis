@@ -21,7 +21,7 @@
       </button>
     </div>
     <div class="json-viewer-body">
-      <JsonTree :data="data" :wrap="wrap" :matches="matches" />
+      <JsonTree :data="data" :wrap="wrap" :matches="matches" :target="target" />
     </div>
   </div>
 </template>
@@ -35,7 +35,9 @@ import JsonTree from './JsonTree.vue'
 
 const props = defineProps({
   data: { type: null, default: null },
+  target: { type: Object, default: null },
 })
+const emit = defineEmits(['filtering'])
 
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
@@ -44,6 +46,7 @@ const theme = computed(() => settingsStore.themeMode || 'light')
 const wrap = ref(false)
 const query = ref('')
 const term = ref('')
+watch(() => !!(query.value || term.value), active => emit('filtering', active))
 watch(() => props.data, () => { query.value = '' })
 watch(query, (value, _, onCleanup) => {
   if (!value) { term.value = ''; return }

@@ -7,6 +7,7 @@ import { confirmation, resolveConfirmation } from '../utils/confirm.js'
 import { registerEditorGuard } from '../utils/editSafety.js'
 import { uncertainWrites } from '../utils/writeSafety.js'
 import { setLanguage } from '../i18n/index.js'
+import { setImmediate } from 'node:timers/promises'
 
 function setup(t, api) {
   setActivePinia(createPinia())
@@ -88,9 +89,9 @@ test('hidden selections cannot reach batch writes before the UI watcher prunes t
   const write = () => { calls++ }
   const store = setup(t, { BatchDeleteKeys: write, BatchSetKeysTTL: write, BatchRenamePrefix: write })
   store.keyFilter = { type: 'list' }
-  assert.equal((await store.batchSetTTLSelected(7)).cancelled, true)
-  assert.equal((await store.batchDeleteSelected()).cancelled, true)
-  assert.equal((await store.batchRenameSelectedPrefix('a', 'c')).cancelled, true)
+  assert.equal((await store.batchSetTTLSelected(7, store.selectedKeys)).cancelled, true)
+  assert.equal((await store.batchDeleteSelected(store.selectedKeys)).cancelled, true)
+  assert.equal((await store.batchRenameSelectedPrefix('a', 'c', 'replace', ['a'])).cancelled, true)
   assert.equal(calls, 0)
 })
 
@@ -98,13 +99,13 @@ test('Successful TTL updates re-arm the countdown, patch metadata and preserve t
   const calls = []
   const workspace = setup(t, {
     SetTTL: (...args) => { calls.push(args); return { success: true } },
-    BatchSetKeysTTL: (...args) => { calls.push(args); return { success: true, affected: 2 } },
+    BatchSetKeysTTL: (...args) => { calls.push(args); return { success: true, affected: 2, outcomes: args[1].map(key => ({ key, status: 'success' })) } },
   })
   const original = workspace.keyValue
   await workspace.updateTTL(12)
   assert.equal(workspace.ttlRevision, 1)
-  await workspace.batchSetTTLSelected(-1)
-  assert.deepEqual(calls, [['redis', 'a', 12], ['redis', ['a', 'b'], -1]])
+  await workspace.batchSetTTLSelected(-1, workspace.selectedKeys)
+  assert.deepEqual(calls, [['redis', 'a', 12], ['redis', ['a', 'b'], -1, 0, '']])
   assert.equal(workspace.keyValue, original)
   assert.equal(workspace.keyValue.ttl, -1)
   assert.deepEqual(workspace.searchSessions[0].keys.map(k => k.ttl), [-1, -1])
@@ -118,13 +119,14 @@ test('Failed or partial TTL writes leave the UI unchanged, including unknown out
   }
   const workspace = setup(t, api)
   assert.equal((await workspace.updateTTL(100)).message, 'Missing key')
-  assert.equal((await workspace.batchSetTTLSelected(100)).code, 'incomplete_ttl')
+  assert.equal((await workspace.batchSetTTLSelected(100, workspace.selectedKeys)).code, 'outcome_unknown')
+  assert.equal(uncertainWrites.value[0].key, null)
   setLanguage('en')
   api.SetTTL = () => { throw new Error('timeout') }
   assert.equal((await workspace.updateTTL(100)).code, 'outcome_unknown')
   assert.equal(workspace.keyValue.ttl, 12)
   assert.deepEqual(workspace.searchSessions[0].keys.map(k => k.ttl), [12, 5])
-  assert.deepEqual(workspace.selectedKeys, ['a', 'b'])
+  assert.deepEqual(workspace.selectedKeys, [])
   assert.equal(workspace.ttlRevision, 0)
 })
 
@@ -144,13 +146,13 @@ test('A changed single key during draft confirmation cancels the original TTL wr
 test('Date TTL is re-evaluated after production confirmation, never sent as zero', async t => {
   const calls = []
   const workspace = setup(t, {
-    BatchSetKeysTTL: (...args) => { calls.push(args); return { success: true, affected: 2 } },
+    BatchSetKeysTTL: (...args) => { calls.push(args); return { success: true, affected: 2, outcomes: args[1].map(key => ({ key, status: 'success' })) } },
   })
   useConnectionsStore().connections = [{ id: 'redis', environment: 'production' }]
   let now = new Date(2032, 1, 29, 10, 0, 0).getTime()
   t.mock.method(Date, 'now', () => now)
   const submit = async (localTime, wait) => {
-    const result = workspace.batchSetTTLSelected({ mode: 'at', localTime })
+    const result = workspace.batchSetTTLSelected({ mode: 'at', localTime }, workspace.selectedKeys)
     assert.ok(confirmation.value)
     now += wait
     resolveConfirmation(true, confirmation.value.requiredText)
@@ -158,5 +160,71 @@ test('Date TTL is re-evaluated after production confirmation, never sent as zero
   }
   assert.equal((await submit('2032-02-29T10:00:01', 1000)).code, 'invalid_ttl')
   assert.equal((await submit('2032-02-29T10:01', 4000)).success, true)
-  assert.deepEqual(calls, [['redis', ['a', 'b'], 55]])
+  assert.deepEqual(calls, [['redis', ['a', 'b'], 55, 0, '']])
+})
+
+test('absolute expiry is recomputed between batches; elapsed time cannot become EXPIRE 0', async t => {
+  let now = new Date(2032, 1, 29, 10, 0, 0).getTime()
+  t.mock.method(Date, 'now', () => now)
+  const calls = []
+  const workspace = setup(t, { BatchSetKeysTTL: (_id, keys, seconds) => {
+    calls.push([keys.length, seconds])
+    now += 5000
+    return { success: true, affected: keys.length, outcomes: keys.map(key => ({ key, status: 'success' })) }
+  } })
+  workspace.selectedKeys = Array.from({ length: 402 }, (_, i) => String(i))
+  const result = await workspace.batchSetTTLSelected({ mode: 'at', localTime: '2032-02-29T10:00:09' }, workspace.selectedKeys)
+  assert.deepEqual(calls, [[200, 9], [200, 4]])
+  assert.equal(result.code, 'invalid_ttl')
+  assert.equal(result.affected, 400)
+  assert.ok(result.outcomes.slice(400).every(row => row.status === 'unexecuted' && row.code === 'invalid_ttl'))
+  assert.deepEqual(uncertainWrites.value, [])
+})
+
+for (const action of ['delete', 'ttl']) {
+  test(`${action} only updates confirmed rows and retains drafts, retry scope and original operation`, async t => {
+    let calls = 0
+    const write = () => {
+      calls++
+      return { success: false, affected: 1, outcomes: [
+        { key: 'a', status: 'success' }, { key: 'b', status: 'failed', code: 'permission_denied' },
+      ] }
+    }
+    const ws = setup(t, { BatchDeleteKeys: write, BatchSetKeysTTL: write })
+    const cs = useConnectionsStore()
+    cs.connections = [{ id: 'redis', updated_at: 'v1' }]
+    cs.connectedIds.add('redis')
+    const a = ws._newKeyTab('a', true), b = ws._newKeyTab('b', true)
+    a.value = ws.keyValue
+    b.value = { key: 'b', ttl: 5 }
+    let discarded = 0
+    t.after(registerEditorGuard(Symbol(), () => ({ dirty: true, discard: () => { discarded++ } }), b.id))
+    const run = action === 'delete' ? ws.batchDeleteSelected(ws.selectedKeys) : ws.batchSetTTLSelected(60, ws.selectedKeys)
+    await setImmediate()
+    assert.ok(confirmation.value)
+    resolveConfirmation(true)
+    const { retryTicket } = await run
+    assert.equal(discarded, 0)
+    assert.deepEqual(ws.keyTabs.map(tab => tab.key), action === 'delete' ? ['b'] : ['a', 'b'])
+    assert.deepEqual(ws.searchSessions[0].keys.map(row => row.ttl), action === 'delete' ? [5] : [60, 5])
+    assert.equal(b.value.ttl, 5)
+    assert.equal(ws.canRecheckBatch(retryTicket), true)
+    const controls = { retryTicket }
+    assert.equal((await ws.batchSetTTLSelected(30, ['b'], controls)).cancelled, true)
+    assert.equal((await ws.batchDeleteSelected(['a'], controls)).cancelled, true)
+    assert.equal(calls, 1)
+    ws.releaseBatchReport(retryTicket)
+    assert.equal(ws.canRecheckBatch(retryTicket), false)
+  })
+}
+
+test('delete and TTL require reviewed keys and block malformed, out-of-selection approvals', async t => {
+  let writes = 0
+  const write = () => { writes++ }
+  const ws = setup(t, { BatchDeleteKeys: write, BatchSetKeysTTL: write })
+  for (const keys of [undefined, [], ['b', 'b'], ['c']]) {
+    assert.equal((await ws.batchDeleteSelected(keys)).success, false)
+    assert.equal((await ws.batchSetTTLSelected(10, keys)).success, false)
+  }
+  assert.equal(writes, 0)
 })

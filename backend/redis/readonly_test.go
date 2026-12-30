@@ -47,3 +47,16 @@ func TestIsReadOnlyCommandAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSessionCommand(t *testing.T) {
+	for _, command := range []string{"SELECT 2", "AUTH user pass", "MULTI", "SUBSCRIBE events", "CLIENT LIST"} {
+		if !IsSessionCommand(command) {
+			t.Errorf("%q should be a session command", command)
+		}
+	}
+	for _, command := range []string{"SET key value", "DEL key", "CLIENT KILL ID 1"} {
+		if IsSessionCommand(command) {
+			t.Errorf("%q should be a data operation", command)
+		}
+	}
+}

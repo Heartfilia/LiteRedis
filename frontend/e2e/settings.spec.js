@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 import { installWailsMock } from './wails-mock.js'
 
-async function openSettings(page, { language = 'zh', theme = 'light', apiEnabled = false, settings = {} } = {}) {
+async function openSettings(page, { language = 'zh', theme = 'light', apiEnabled = false, settings = {}, operationRecords } = {}) {
   await installWailsMock(page)
   await page.goto('/')
-  await page.evaluate(async ({ language, theme, apiEnabled, settings }) => {
+  await page.evaluate(async ({ language, theme, apiEnabled, settings, operationRecords }) => {
     const { useSettingsStore } = await import('/src/stores/settings.js')
     const settingsStore = useSettingsStore()
     settingsStore.setTheme(theme)
@@ -12,12 +12,45 @@ async function openSettings(page, { language = 'zh', theme = 'light', apiEnabled
     window.go.main.App = new Proxy(original, { get(target, method) {
       if (method === 'GetSettings') return async () => ({ ...await target.GetSettings(), language, local_api_enabled: apiEnabled, ...settings })
       if (method === 'GetAppVersion') return async () => 'dev'
+      if (method === 'GetOperationRecords' && operationRecords) {
+        return async query => {
+          window.__operationQueries = [...(window.__operationQueries || []), structuredClone(query)]
+          return { records: operationRecords.filter(record => !query.kind || record.kind === query.kind), total: operationRecords.length }
+        }
+      }
+      if (method === 'ClearOperationRecords' && operationRecords) return async () => ({ success: true })
       return target[method]
     } })
-  }, { language, theme, apiEnabled, settings })
+  }, { language, theme, apiEnabled, settings, operationRecords })
   await page.locator('.btn-settings').click()
   await expect(page.locator('.settings-panel')).toBeVisible()
 }
+
+test('operation history filters metadata and clears without exposing payloads', async ({ page }) => {
+  const operationRecords = [
+    {
+      id: 'record-1', at: '2026-12-30T08:00:00Z', kind: 'set', conn_id: 'conn-dev', conn_name: 'dev', db: 2,
+      total: 1, succeeded: 1, skipped: 0, failed: 0, status: 'completed',
+    },
+    {
+      id: 'record-2', at: '2026-12-30T09:00:00Z', kind: 'delete', conn_id: 'conn-dev', conn_name: 'dev', db: 2,
+      total: 3, succeeded: 1, skipped: 1, failed: 1, status: 'partial_success', code: 'permission_denied',
+    },
+  ]
+  await openSettings(page, { operationRecords })
+  const history = page.locator('.operation-history')
+  await expect(history.locator('.history-record')).toHaveCount(2)
+  await expect(history).toContainText('部分成功')
+  await expect(history).not.toContainText('user:')
+  await history.locator('.history-field').nth(2).locator('select').selectOption('delete')
+  await history.getByRole('button', { name: '筛选' }).click()
+  await expect.poll(() => page.evaluate(() => window.__operationQueries.at(-1).kind)).toBe('delete')
+
+  await history.getByRole('button', { name: '清空记录' }).click()
+  await expect(page.locator('.confirmation-overlay')).toBeVisible()
+  await page.locator('.confirmation-accept').click()
+  await expect(page.locator('.confirmation-overlay')).toHaveCount(0)
+})
 
 for (const theme of ['light', 'dark', 'green', 'geek']) {
   test(`system materials retain settings contrast, focus and scroll boundaries (${theme})`, async ({ page }, testInfo) => {

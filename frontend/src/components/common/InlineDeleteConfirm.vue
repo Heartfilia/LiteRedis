@@ -44,7 +44,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import UiIcon from './UiIcon.vue'
 
@@ -148,18 +149,23 @@ watch(() => props.resetToken, () => {
   close()
 })
 
-onMounted(() => {
+const workspace = useWorkspaceStore()
+// A page of rows shouldn't install hundreds of global handlers per tab.
+watch(open, (visible, _, clean) => {
+  if (!visible) return
+  const stop = watch(() => workspace.activeKeyTab?.id, close)
   document.addEventListener('pointerdown', handleDocumentPointerDown)
   window.addEventListener('resize', handleWindowChange)
   window.addEventListener('scroll', handleWindowChange, true)
+  clean(() => {
+    stop()
+    document.removeEventListener('pointerdown', handleDocumentPointerDown)
+    window.removeEventListener('resize', handleWindowChange)
+    window.removeEventListener('scroll', handleWindowChange, true)
+  })
 })
 
-onBeforeUnmount(() => {
-  close()
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
-  window.removeEventListener('resize', handleWindowChange)
-  window.removeEventListener('scroll', handleWindowChange, true)
-})
+onBeforeUnmount(close)
 </script>
 
 <style scoped>

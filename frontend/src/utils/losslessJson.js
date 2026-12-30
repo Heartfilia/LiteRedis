@@ -33,19 +33,35 @@ export function formatJsonLossless(text) {
   return out
 }
 
-export function parseJsonLossless(text) {
+// An optional visitor sees keys and scalars in source order (including numeric
+// property names). Its path is a borrowed stack, valid only during the call.
+export function parseJsonLossless(text, visitToken) {
   const tokens = tokensOf(text)
   let index = 0
+  let cursor = 0
+  const path = []
+  function visit(raw, field) {
+    // Only JSON punctuation and whitespace separate successive visited tokens.
+    const start = text.indexOf(raw, cursor)
+    cursor = start + raw.length
+    visitToken(raw, start, path, field)
+  }
   function parse(depth = 0) {
     if (depth > 256) throw new Error('JSON nesting exceeds preview limit')
     const token = tokens[index++]
     if (token === '{') {
       const value = Object.create(null)
       while (tokens[index] !== '}') {
-        const key = JSON.parse(tokens[index++])
+        const rawKey = tokens[index++]
+        const key = JSON.parse(rawKey)
         if (Object.hasOwn(value, key)) throw new Error('Duplicate keys: use text preview to preserve all properties')
+        if (visitToken) {
+          path.push(key)
+          visit(rawKey, true)
+        }
         index++ // colon
         value[key] = parse(depth + 1)
+        if (visitToken) path.pop()
         if (tokens[index] !== ',') break
         index++
       }
@@ -55,13 +71,16 @@ export function parseJsonLossless(text) {
     if (token === '[') {
       const value = []
       while (tokens[index] !== ']') {
+        if (visitToken) path.push(value.length)
         value.push(parse(depth + 1))
+        if (visitToken) path.pop()
         if (tokens[index] !== ',') break
         index++
       }
       index++
       return value
     }
+    if (visitToken) visit(token, false)
     if (/^-?\d/.test(token)) return new JsonNumber(token)
     return JSON.parse(token)
   }

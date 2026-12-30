@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="rendered" class="expand-overlay" :class="[themeClass, { 'is-closing': closing }]">
-      <div ref="modalEl" class="expand-modal">
+    <div v-if="rendered" v-show="active" class="expand-overlay" :class="[themeClass, { 'is-closing': closing }]">
+      <div ref="modalEl" class="expand-modal" :class="{ 'member-preview': $slots.preview }" role="dialog" aria-modal="true"
+        :aria-label="title" @keydown.tab="$slots.preview && trapDialogTab($event)">
         <div class="expand-header">
           <span class="expand-title" :title="title">{{ title }}</span>
           <span v-if="jsonTip" class="json-tip" :class="jsonTipTone">{{ jsonTip }}</span>
@@ -45,14 +46,15 @@
                 <path d="M6.75 12.5 10.2 16l7.05-8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </button>
-            <button class="btn-close-modal" @click="onClose" :title="t('keyEditor.close')">
+            <button ref="closeButton" class="btn-close-modal" @click="onClose" :title="t('keyEditor.close')">
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                 <path d="M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
               </svg>
             </button>
           </div>
         </div>
-        <div class="expand-body">
+        <div v-if="$slots.preview" class="expand-body preview-body"><slot name="preview" /></div>
+        <div v-else class="expand-body">
           <div v-if="saveMessage" role="status">{{ saveMessage }}</div>
           <slot name="save-extra" :draft="localContent" />
           <JsonViewer v-if="treeMode" :data="treeData" />
@@ -71,7 +73,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from 'vue'
+import { trapDialogTab } from '../../utils/keyboard.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -81,7 +84,7 @@ import { copyToClipboard } from '../../utils/clipboard.js'
 import JsonViewer from '../common/JsonViewer.vue'
 import DraftComparison from './DraftComparison.vue'
 import { formatJsonLossless, parseJsonLossless } from '../../utils/losslessJson.js'
-import { registerEditorGuard, confirmDiscardEdits } from '../../utils/editSafety.js'
+import { registerEditorGuard, confirmDiscardEdits, keyTabScope } from '../../utils/editSafety.js'
 
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
@@ -102,12 +105,17 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'save'])
-let disposeEscape = null
-onMounted(() => { disposeEscape = registerEscapeHandler(() => onClose()) })
-onBeforeUnmount(() => { if (disposeEscape) disposeEscape() })
+const slots = useSlots()
+const closeButton = ref(null)
+const tabId = inject(keyTabScope, null)
+const active = computed(() => tabId == null || workspaceStore.activeKeyTab?.id === tabId)
+watch(() => props.show && active.value, (visible, _, onCleanup) => {
+  if (visible) onCleanup(registerEscapeHandler(onClose))
+}, { immediate: true })
 
 const localContent = ref(props.content)
-const unregisterEditor = registerEditorGuard(Symbol('modal'), () => ({ dirty: props.show && props.editable && localContent.value !== props.content, saving: props.show && props.saving, discard: () => { localContent.value = props.content } }))
+const modalId = Symbol('modal')
+const unregisterEditor = registerEditorGuard(modalId, () => ({ dirty: props.show && props.editable && localContent.value !== props.content, saving: props.show && props.saving, discard: () => { localContent.value = props.content } }))
 onBeforeUnmount(unregisterEditor)
 const copied = ref(false)
 const saveFlashing = ref(false)
@@ -149,6 +157,12 @@ function applyFrom(from) {
 function playOpen() {
   const el = modalEl.value
   if (!el) return
+  if (slots.preview) {
+    // Keep the tree at its actual size for the virtualizer's first measure.
+    resetModalStyle()
+    closeButton.value?.focus({ preventScroll: true })
+    return
+  }
   cancelAnimationFrame(openFrameA)
   cancelAnimationFrame(openFrameB)
   // 先还原到最终位置再测量，避免上一次收回动画残留的 transform 影响定位
@@ -357,12 +371,12 @@ function toggleTreeView() {
 
 async function onClose() {
   if (closing.value) return
-  if (props.saving || (props.editable && localContent.value !== props.content && !await confirmDiscardEdits())) return
+  if (props.saving || (props.editable && localContent.value !== props.content && !await confirmDiscardEdits({ editorId: modalId }))) return
   emit('close')
 }
 
 function onSave() {
-  if (props.saving || props.saveBlocked || readOnly.value) return
+  if (!props.editable || props.saving || props.saveBlocked || readOnly.value) return
   emit('save', localContent.value)
 }
 
@@ -602,6 +616,9 @@ async function copy() {
   line-height: 1.7;
   color: #1f2937;
 }
+.preview-body { gap: 10px; }
+.member-preview :deep(.json-row.value-hit) { background: var(--ui-selected); box-shadow: inset 3px 0 var(--ui-accent); }
+.member-preview :deep(mark.value-mark) { color: #412800; background: #ffe490; border-radius: 2px; }
 .expand-textarea {
   width: 100%;
   flex: 1;

@@ -6,16 +6,16 @@ export function ApplyThirdPartyImport(arg1) {
   return window['go']['main']['App']['ApplyThirdPartyImport'](arg1);
 }
 
-export function BatchDeleteKeys(arg1, arg2) {
-  return window['go']['main']['App']['BatchDeleteKeys'](arg1, arg2);
+export function BatchDeleteKeys(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['BatchDeleteKeys'](arg1, arg2, arg3, arg4);
 }
 
-export function BatchRenamePrefix(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['BatchRenamePrefix'](arg1, arg2, arg3, arg4);
+export function BatchRenamePrefix(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['BatchRenamePrefix'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
-export function BatchSetKeysTTL(arg1, arg2, arg3) {
-  return window['go']['main']['App']['BatchSetKeysTTL'](arg1, arg2, arg3);
+export function BatchSetKeysTTL(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['BatchSetKeysTTL'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function CancelConnectionDiagnosis(arg1) {
@@ -38,12 +38,20 @@ export function CancelThirdPartyImport(arg1) {
   return window['go']['main']['App']['CancelThirdPartyImport'](arg1);
 }
 
+export function CancelValueSearch(arg1) {
+  return window['go']['main']['App']['CancelValueSearch'](arg1);
+}
+
 export function CheckLatestRelease() {
   return window['go']['main']['App']['CheckLatestRelease']();
 }
 
 export function ClearCommandHistory() {
   return window['go']['main']['App']['ClearCommandHistory']();
+}
+
+export function ClearOperationRecords() {
+  return window['go']['main']['App']['ClearOperationRecords']();
 }
 
 export function CloseApp() {
@@ -162,6 +170,10 @@ export function GetLocalAPIInfo() {
   return window['go']['main']['App']['GetLocalAPIInfo']();
 }
 
+export function GetOperationRecords(arg1) {
+  return window['go']['main']['App']['GetOperationRecords'](arg1);
+}
+
 export function GetPubSubStatus(arg1) {
   return window['go']['main']['App']['GetPubSubStatus'](arg1);
 }
@@ -250,6 +262,14 @@ export function PingConnection(arg1) {
   return window['go']['main']['App']['PingConnection'](arg1);
 }
 
+export function PreviewBatchKeys(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PreviewBatchKeys'](arg1, arg2, arg3, arg4);
+}
+
+export function PreviewRenamePrefix(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['PreviewRenamePrefix'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+}
+
 export function PreviewThirdPartyImport(arg1) {
   return window['go']['main']['App']['PreviewThirdPartyImport'](arg1);
 }
@@ -324,6 +344,10 @@ export function ScanMemoryReport(arg1, arg2, arg3) {
 
 export function ScanMemoryReportForDB(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ScanMemoryReportForDB'](arg1, arg2, arg3, arg4);
+}
+
+export function SearchLoadedValues(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SearchLoadedValues'](arg1, arg2, arg3, arg4);
 }
 
 export function SearchValue(arg1, arg2, arg3, arg4, arg5, arg6) {

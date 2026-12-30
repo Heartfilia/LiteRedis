@@ -427,34 +427,8 @@ const batchKeyChunk = 200
 // DeleteKeys 批量删除 key，返回实际删除数量。
 // 优先用 UNLINK（非阻塞），老版本 Redis（<4.0）不支持时回退到 DEL。
 func DeleteKeys(ctx context.Context, client redis.UniversalClient, keys []string) (int, error) {
-	total := 0
-	useDel := false
-	for start := 0; start < len(keys); start += batchKeyChunk {
-		end := start + batchKeyChunk
-		if end > len(keys) {
-			end = len(keys)
-		}
-		chunk := keys[start:end]
-		var (
-			deleted int64
-			err     error
-		)
-		if useDel {
-			deleted, err = client.Del(ctx, chunk...).Result()
-		} else {
-			deleted, err = client.Unlink(ctx, chunk...).Result()
-			if err != nil && isUnknownCommandError(err) {
-				// 老版本 Redis 没有 UNLINK，后续分片直接用 DEL
-				useDel = true
-				deleted, err = client.Del(ctx, chunk...).Result()
-			}
-		}
-		if err != nil {
-			return total, err
-		}
-		total += int(deleted)
-	}
-	return total, nil
+	_, affected, err := ExecuteDeleteKeys(ctx, client, keys)
+	return affected, err
 }
 
 // isUnknownCommandError 识别 "ERR unknown command" 这类老版本不支持的错误
@@ -469,60 +443,21 @@ func isUnknownCommandError(err error) bool {
 // RenameKeysPrefix 把选中的 key 从 oldPrefix 替换成 newPrefix，
 // 目标 key 已存在时跳过，避免静默覆盖别处数据。返回实际改名数量。
 func RenameKeysPrefix(ctx context.Context, client redis.UniversalClient, keys []string, oldPrefix, newPrefix string) (int, error) {
-	if oldPrefix == "" {
+	if strings.TrimSpace(oldPrefix) == "" {
 		return 0, &InvalidExportError{Err: errors.New("旧前缀不能为空")}
 	}
-	type renamePair struct {
-		from string
-		to   string
-	}
-	pending := make([]renamePair, 0, len(keys))
-	for _, key := range keys {
-		if !strings.HasPrefix(key, oldPrefix) {
-			continue
-		}
-		pending = append(pending, renamePair{from: key, to: newPrefix + strings.TrimPrefix(key, oldPrefix)})
-	}
-	if len(pending) == 0 {
-		return 0, nil
-	}
+	return changeKeysPrefix(ctx, client, keys, oldPrefix, newPrefix)
+}
 
-	renamed := 0
-	for start := 0; start < len(pending); start += batchKeyChunk {
-		end := start + batchKeyChunk
-		if end > len(pending) {
-			end = len(pending)
-		}
-		chunk := pending[start:end]
+// AddKeysPrefix keeps each entire key name. An empty replacement source
+// must never implicitly turn a replacement into an add-to-all operation.
+func AddKeysPrefix(ctx context.Context, client redis.UniversalClient, keys []string, prefix string) (int, error) {
+	return changeKeysPrefix(ctx, client, keys, "", prefix)
+}
 
-		rename := client.Pipeline()
-		renameCmds := make([]*redis.BoolCmd, len(chunk))
-		targets := 0
-		for i, pair := range chunk {
-			if pair.from == pair.to {
-				continue
-			}
-			// 检查和改名必须是同一条原子命令，不能用 EXISTS + RENAME。
-			renameCmds[i] = rename.RenameNX(ctx, pair.from, pair.to)
-			targets++
-		}
-		if targets == 0 {
-			continue
-		}
-		_, execErr := rename.Exec(ctx)
-		for _, cmd := range renameCmds {
-			if cmd != nil && cmd.Err() == nil && cmd.Val() {
-				renamed++
-			}
-			if cmd != nil && cmd.Err() != nil && RedisErrorCode(cmd.Err()) == "outcome_unknown" {
-				execErr = cmd.Err()
-			}
-		}
-		if execErr != nil && !errors.Is(execErr, redis.Nil) {
-			return renamed, execErr
-		}
-	}
-	return renamed, nil
+func changeKeysPrefix(ctx context.Context, client redis.UniversalClient, keys []string, oldPrefix, newPrefix string) (int, error) {
+	_, renamed, err := ExecuteKeyPrefixes(ctx, client, keys, oldPrefix, newPrefix)
+	return renamed, err
 }
 
 // Never pass zero to EXPIRE: Redis interprets it as a deletion, not persistence.
@@ -535,40 +470,8 @@ func validateKeyTTL(seconds int64) error {
 
 // SetKeysTTL 批量设置过期时间；-1 表示移除过期时间（PERSIST）
 func SetKeysTTL(ctx context.Context, client redis.UniversalClient, keys []string, ttlSec int64) (int, error) {
-	if err := validateKeyTTL(ttlSec); err != nil {
-		return 0, err
-	}
-	applied := 0
-	ttl := time.Duration(ttlSec) * time.Second
-	for start := 0; start < len(keys); start += batchKeyChunk {
-		end := start + batchKeyChunk
-		if end > len(keys) {
-			end = len(keys)
-		}
-		chunk := keys[start:end]
-		pipe := client.Pipeline()
-		cmds := make([]*redis.BoolCmd, len(chunk))
-		for i, key := range chunk {
-			if ttlSec < 0 {
-				cmds[i] = pipe.Persist(ctx, key)
-			} else {
-				cmds[i] = pipe.Expire(ctx, key, ttl)
-			}
-		}
-		_, execErr := pipe.Exec(ctx)
-		for _, cmd := range cmds {
-			if ok, err := cmd.Result(); err == nil && ok {
-				applied++
-			}
-			if cmd.Err() != nil && RedisErrorCode(cmd.Err()) == "outcome_unknown" {
-				execErr = cmd.Err()
-			}
-		}
-		if execErr != nil && !errors.Is(execErr, redis.Nil) {
-			return applied, execErr
-		}
-	}
-	return applied, nil
+	_, affected, err := ExecuteKeysTTL(ctx, client, keys, ttlSec)
+	return affected, err
 }
 
 // RenameKey keeps the existence check and rename atomic, as in batch rename.

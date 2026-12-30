@@ -12,17 +12,18 @@
       LiteRedis
     </header>
     <Sidebar :theme-mode="settingsStore.themeMode || 'light'" />
-    <MainContent />
+    <MainContent>
+      <aside v-if="uncertainWrites.length" class="write-warning" role="alert">
+        <div>{{ t('reliability.outcomeUnknown') }}</div>
+        <div v-for="write in uncertainWrites" :key="write.scope">
+          {{ write.method }} · {{ write.key ?? write.connID }}
+          <pre v-if="write.detail">{{ write.detail }}</pre>
+          <button @click="acknowledgeUnknown(write.scope)">{{ t('reliability.verifiedWrite') }}</button>
+        </div>
+      </aside>
+    </MainContent>
     <OperationTasks />
     <ConfirmationDialog />
-    <aside v-if="uncertainWrites.length" class="write-warning" role="alert">
-      <div>{{ t('reliability.outcomeUnknown') }}</div>
-      <div v-for="write in uncertainWrites" :key="write.scope">
-        {{ write.method }} · {{ write.key ?? write.connID }}
-        <pre v-if="write.detail">{{ write.detail }}</pre>
-        <button @click="acknowledgeUnknown(write.scope)">{{ t('reliability.verifiedWrite') }}</button>
-      </div>
-    </aside>
     <ConnectionManager
       v-if="showConnManager"
       :initial-connection="connManagerInitialConnection"
@@ -253,7 +254,7 @@ onMounted(async () => {
   document.addEventListener('contextmenu', suppressContextMenu)
   window.addEventListener('literedis:command-palette', togglePalette)
   window.addEventListener('literedis:open-diagnostics', openDiagnostics)
-  // A failed migration must not look like an empty installation.
+  // A failed configuration read must not look like an empty installation.
   if (!settingsStore.loaded || connectionsStore.error) return
   // 新用户先看引导；已经弹过引导就不再叠加「更新内容」弹窗
   const welcomed = await maybeShowWelcome()
@@ -303,7 +304,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style>
-.write-warning { position: fixed; top: calc(var(--titlebar-height) + 8px); left: 28%; right: 16px; z-index: 1100; padding: 10px; max-height: 25vh; overflow: auto; overflow-wrap: anywhere; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; font-size: 12px; }
+.write-warning { flex: none; padding: 10px; max-height: 25vh; overflow: auto; overflow-wrap: anywhere; background: #fffbeb; color: #92400e; border: 1px solid #f59e0b; border-radius: 6px; font-size: 12px; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
 :root { --titlebar-height: 0px; }

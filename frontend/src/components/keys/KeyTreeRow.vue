@@ -129,14 +129,6 @@ function toggle() {
   workspaceStore.setNodeExpanded(props.node.fullPath, !isExpanded.value)
 }
 
-function selectKey(fullPath) {
-  if (workspaceStore.selectionMode) {
-    workspaceStore.toggleKeySelection(fullPath)
-    return
-  }
-  workspaceStore.selectKey(fullPath)
-}
-
 function onDirClick() {
   if (workspaceStore.selectionMode) {
     toggleDirSelection()
@@ -159,7 +151,7 @@ function onLeafClick(fullPath, event) {
     workspaceStore.toggleKeySelection(fullPath)
     return
   }
-  selectKey(fullPath)
+  workspaceStore.selectKey(fullPath, { pin: event.detail > 1 || event.metaKey || event.ctrlKey })
 }
 </script>
 

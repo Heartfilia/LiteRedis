@@ -1,6 +1,7 @@
 <template>
   <div class="zset-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <MemberLocation :location="location" :editing="expandShow" />
     <div class="toolbar">
       <button class="btn-add" :disabled="editingMember !== null || readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
@@ -52,16 +53,16 @@
         <tbody>
           <tr v-if="vTopPad" aria-hidden="true"><td :colspan="4" :style="{ height: vTopPad + 'px', padding: 0, border: 0 }"></td></tr>
           <template v-for="(m, idx) in displayMembers" :key="m.member">
-          <tr v-if="idx >= vStart && idx < vEnd" data-vrow>
+          <tr v-if="idx >= vStart && idx < vEnd" data-vrow :class="{ 'value-hit': mark?.index === idx }">
             <td class="num-cell" @click="openExtractMenu($event, rawMembers.findIndex(x => x.member === m.member))" @contextmenu.prevent="openExtractMenu($event, rawMembers.findIndex(x => x.member === m.member))">{{ idx + 1 }}</td>
             <td class="score-cell" :style="{ width: scoreWidth + 'px' }">
-              <span v-if="editingMember !== m.member" class="score-text" @click="startEdit(m)">{{ m.score }}</span>
+              <span v-if="editingMember !== m.member" class="score-text" @click="startEdit(m)"><ValueMark v-if="mark?.index === idx && mark.kind === 'score'" :parts="mark" /><template v-else>{{ m.score }}</template></span>
               <input v-else v-model.number="editScore" type="number" step="any"
                 :disabled="writeSaving" :readonly="readOnly"
                 @keydown.enter.prevent="!$event.isComposing && saveEdit(m.member)" @keydown.esc.stop="cancelEdit()" />
             </td>
             <td class="member-cell">
-              <span class="val-preview">{{ m.member }}</span>
+              <span class="val-preview"><ValueMark v-if="mark?.index === idx && mark.kind === 'member'" :parts="mark" /><template v-else>{{ m.member }}</template></span>
             </td>
             <td class="action-cell">
               <div class="action-btns">
@@ -136,6 +137,9 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
+import { useRowLocation } from './useValueLocation.js'
+import MemberLocation from './MemberLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { registerEditorGuard } from '../../utils/editSafety.js'
 import { zAdd, zRem, renameZSetMember, searchValue, getValue } from '../../api/wails.js'
@@ -287,10 +291,11 @@ const displayMembers = computed(() => sortedMembers.value)
 
 // 长列表窗口化：超过 120 行时只渲染可视区附近的行
 const zsetWrapRef = ref(null)
-const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad } = useRowVirtualizer({
+const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad, reveal } = useRowVirtualizer({
   containerRef: zsetWrapRef,
   count: computed(() => displayMembers.value?.length || 0),
 })
+const { location, mark } = useRowLocation(props, { items: displayMembers, container: zsetWrapRef, reveal, hasMore, searchResults })
 
 const lastKey = ref('')
 function persistSearchState(key = props.keyValue?.key || lastKey.value) {
@@ -306,7 +311,6 @@ watch(searchQuery, () => {
 
 onBeforeUnmount(() => {
   requestGuard.invalidateAll()
-  persistSearchState()
 })
 
 watch(() => props.keyValue, (kv) => {

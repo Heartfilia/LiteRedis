@@ -12,7 +12,8 @@ async function open(page) {
         if (method === 'GetValue') return { key: args[1], type: 'string', ttl: -1, string_val: 'original' }
         if (method === 'ReadKeyForCompare') return { type: 'string', ttl: 0, state: 'ok', rows: [['$', `{"n":900719925474099${args[1]}}`]] }
         if (method === 'InspectLoadedKeys') return args[2].map((name, i) => ({ name, type: 'string', ttl: -1, bytes: i ? -1 : 20, count: 1 }))
-        if (method === 'BatchSetKeysTTL') return { success: true, affected: args[1].length }
+        if (method === 'PreviewBatchKeys') return { rows: args[1].map(key => ({ key, ttl: 60 })) }
+        if (method === 'BatchSetKeysTTL') return { success: true, affected: args[1].length, outcomes: args[1].map(key => ({ key, status: 'success' })) }
         return target[method](...args)
       }
     } })
@@ -29,9 +30,15 @@ test('TTL rejects past dates, saves presets and requires typed production batch 
   await page.locator('.ttl-chip').click()
   const form = page.locator('.ttl-form')
   await form.getByText('指定时间').click()
-  await form.locator('[type=datetime-local]').fill('2000-01-01T01:02:03')
+  await form.locator('[type=date]').fill('2000-01-01')
+  await form.getByLabel('时', { exact: true }).fill('01')
+  await form.getByLabel('分', { exact: true }).fill('02')
+  await form.getByLabel('秒', { exact: true }).fill('03')
+  await expect(form.locator('[type=datetime-local]')).toHaveCount(0)
+  expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   await form.locator('[type=submit]').click()
   await expect(form.getByRole('alert')).toBeVisible()
+  expect(await page.evaluate(() => window.calls.some(c => c[0] === 'SetTTL'))).toBe(false)
   await form.getByText('相对时间').click()
   await form.getByText('5分', { exact: true }).click()
   await form.locator('[type=submit]').click()
@@ -46,12 +53,15 @@ test('TTL rejects past dates, saves presets and requires typed production batch 
   await page.locator('.batch-btn').filter({ hasText: 'TTL' }).click()
   await form.getByText('永久有效').click()
   await form.locator('[type=submit]').click()
+  await expect(page.locator('.confirmation-accept')).toHaveCount(0)
+  await page.locator('.execute').click()
   await expect(page.locator('.confirmation-accept')).toBeDisabled()
   expect(await page.evaluate(() => window.calls.some(c => c[0] === 'BatchSetKeysTTL'))).toBe(false)
   await page.locator('.confirmation-typed input').fill('CONFIRM')
   await page.locator('.confirmation-accept').click()
   await expect(form).toHaveCount(0)
-  expect(await page.evaluate(() => window.calls.filter(c => c[0] === 'BatchSetKeysTTL'))).toEqual([['BatchSetKeysTTL', 'conn-dev', expect.any(Array), -1]])
+  await expect(page.getByRole('dialog', { name: /执行结果/ })).toBeVisible()
+  expect(await page.evaluate(() => window.calls.filter(c => c[0] === 'BatchSetKeysTTL'))).toEqual([['BatchSetKeysTTL', 'conn-dev', expect.any(Array), -1, 0, '']])
 })
 
 test('filters inspect only loaded keys on demand and exclude unknown memory', async ({ page }) => {

@@ -1,15 +1,27 @@
 <template>
-  <div class="filter-toggle" :class="{ dark, active: store.keyFilter }">
-    <button type="button" :aria-expanded="open" :title="text.scope" @click="toggle">
-      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
-        <path d="M1.5 3h13L9.3 8.5v4L6.7 14V8.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+  <div class="list-tools">
+    <button type="button" class="value-search-toggle" :aria-pressed="valueSearch" :title="t('keyTree.valueSearch')"
+      :disabled="!valueSearch && (store.selectionMode || store.activeConfigInvalidated)"
+      @click="toggle('values')">{{ t('keyTree.valueSearch') }}</button>
+    <div class="filter-toggle" :class="{ active: open }">
+      <button type="button" :aria-expanded="open" :title="text.scope" @click="toggle('filters')">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+          <path d="M1.5 3h13L9.3 8.5v4L6.7 14V8.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+        </svg>
+        {{ text.title }}
+        <span v-if="store.keyFilter" :title="`${matched}/${coverage.loaded}`">{{ matched }}/{{ coverage.loaded }}</span>
+      </button>
+      <button v-if="store.keyFilter" type="button" :title="text.clear" :aria-label="text.clear" @click="clear">×</button>
+    </div>
+    <button type="button" class="refresh-keys" :title="t('keyTree.refreshList')" :aria-label="t('keyTree.refreshList')"
+      :aria-busy="refreshing" :disabled="!store.canRefreshKeyList || refreshing || busy || (open && !!parsed.error)" @click="refresh">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 10a8 8 0 0 0-13.7-3.6L4 9m0-5v5h5M4 14a8 8 0 0 0 13.7 3.6L20 15m0 5v-5h-5" />
       </svg>
-      {{ text.title }}
-      <span v-if="store.keyFilter">{{ matched }}/{{ coverage.loaded }}</span>
     </button>
-    <button v-if="store.keyFilter" type="button" :title="text.clear" :aria-label="text.clear" @click="clear">×</button>
   </div>
-  <form v-if="open" class="filter-panel" :class="{ dark }" @submit.prevent="apply" @keydown.esc.stop.prevent="toggle">
+  <form v-if="open" class="filter-panel" :class="{ dark }" @submit.prevent="apply" @keydown.esc.stop.prevent="closeFilter">
     <div class="hint">{{ text.scope }} · {{ coverage.loaded }}</div>
     <label class="line">
       <span>{{ text.type }}</span>
@@ -72,7 +84,7 @@ const labels = {
     title: '高级筛选', scope: '仅筛选已加载的 Key，不自动扫描', type: '类型', any: '不限', persistent: '永久',
     expiring: '有过期时间（秒）', ttl: '剩余秒数', size: '内存 (B)', count: '元素数', min: '最小', max: '最大',
     sort: '排序', original: '默认', asc: '升序 ↑', desc: '降序 ↓', clear: '清除筛选', apply: '应用',
-    hint: '仅使用已有快照。范围包含两端，未知值不匹配、排序置后。String 元素数按字节计。树中仅对同目录的 Key 排序。',
+    hint: '按内存或元素数筛选、排序时，刷新和翻页会补充当页元数据。范围包含两端，未知值不匹配、排序置后。String 元素数按字节计。树中仅对同目录的 Key 排序。',
     known: '可用', inspect: '补充已加载 Key 的元数据', cancel: '停止后续批次',
     changed: '列表已变化，请重新获取。', failed: '获取元数据失败，请重试。', done: '已更新快照，已排除失效的 Key。',
     number: '请输入有效的非负整数，或留空。', order: '最小值不能大于最大值。',
@@ -81,7 +93,7 @@ const labels = {
     title: 'Filters', scope: 'Loaded keys only · no automatic scan', type: 'Type', any: 'Any', persistent: 'Persistent',
     expiring: 'Expires (seconds)', ttl: 'Seconds', size: 'RAM (B)', count: 'Items', min: 'Min', max: 'Max',
     sort: 'Sort', original: 'Default', asc: 'Asc ↑', desc: 'Desc ↓', clear: 'Clear filters', apply: 'Apply',
-    hint: 'Snapshot only. Ranges are inclusive. Unknowns do not match and sort last. String items are bytes. Tree sorting is per folder.',
+    hint: 'Filtering or sorting by RAM or items loads page metadata on refresh and pagination. Ranges are inclusive. Unknowns do not match and sort last. String items are bytes. Tree sorting is per folder.',
     known: 'Known', inspect: 'Load metadata for loaded keys', cancel: 'Stop after batch',
     changed: 'Keys changed. Please retry.', failed: 'Could not load metadata. Please retry.', done: 'Snapshot updated. Missing keys excluded.',
     number: 'Use non-negative integers or leave blank.', order: 'Minimum must not exceed maximum.',
@@ -89,10 +101,12 @@ const labels = {
 }
 const store = useWorkspaceStore()
 const settings = useSettingsStore()
-const { lang } = useI18n()
+const { t, lang } = useI18n()
 const text = computed(() => labels[lang.value])
 const dark = computed(() => settings.themeMode === 'dark')
-const open = ref(false)
+const panel = defineModel('panel', { type: String, required: true })
+const open = computed(() => panel.value === 'filters')
+const valueSearch = computed(() => panel.value === 'values')
 const draft = ref(newKeyFilter())
 const ranges = computed(() => draft.value.ttl === 'range' ? ['ttl', 'size', 'count'] : ['size', 'count'])
 const parsed = computed(() => parseKeyFilter(draft.value))
@@ -108,7 +122,8 @@ const coverage = computed(() => {
   return { loaded, size, count }
 })
 const matched = computed(() => store.filteredSessions.reduce((sum, session) => sum + session.keys.length, 0))
-const loading = computed(() => store.displaySessions.some(session => session.loading))
+const refreshing = computed(() => !!store._requestTokens.refreshKeys)
+const loading = computed(() => refreshing.value || store.displaySessions.some(session => session.loading))
 const busy = ref(false)
 const progress = ref('')
 const status = ref('')
@@ -119,20 +134,27 @@ function cancel() {
   busy.value = false
   status.value = ''
 }
-function toggle() {
-  cancel()
-  draft.value = { ...(store.keyFilter || newKeyFilter()) }
-  open.value = !open.value
+function toggle(name) {
+  panel.value = panel.value === name ? '' : name
+}
+function closeFilter() {
+  if (open.value) panel.value = ''
 }
 function clear() {
-  cancel()
   store.applyKeyFilter(null)
-  open.value = false
+  closeFilter()
 }
 function apply() {
   if (parsed.value.error || busy.value) return
   store.applyKeyFilter(parsed.value.filter)
-  open.value = false
+  closeFilter()
+}
+function refresh() {
+  if (busy.value || refreshing.value || !store.canRefreshKeyList || (open.value && parsed.value.error)) return
+  // Use valid edits in an expanded panel without closing it.
+  if (open.value) store.applyKeyFilter(parsed.value.filter)
+  status.value = ''
+  void store.refreshKeyList()
 }
 async function inspect() {
   if (busy.value || loading.value || !coverage.value.loaded) return
@@ -150,25 +172,37 @@ async function inspect() {
     if (!signal.aborted) busy.value = false
   }
 }
-watch(() => store.keyFilterScope, () => {
-  cancel()
-  open.value = false
+watch(open, visible => {
+  if (visible) draft.value = { ...(store.keyFilter || newKeyFilter()) }
+  else cancel()
 })
+watch(() => store.keyFilterScope, closeFilter)
 onBeforeUnmount(cancel)
 </script>
 
 <style scoped>
-.filter-toggle, .filter-panel {
+.list-tools, .filter-panel {
   --accent: var(--ui-accent);
   --border: var(--ui-rule);
   --muted: var(--ui-secondary);
   --input: var(--ui-input);
   font-size: 11px;
 }
-.filter-toggle { display: flex; align-items: center; margin-left: auto; }
-.filter-toggle button, .filter-panel button { font: inherit; color: var(--accent); cursor: pointer; background: transparent; }
-.filter-toggle button { display: flex; align-items: center; gap: 3px; padding: 2px 4px; border: 0; }
-.filter-toggle.active, .filter-toggle:hover { border-radius: 6px; background: var(--ui-selected); }
+.list-tools { display: flex; align-items: center; gap: 3px; margin-left: auto; min-width: 0; max-width: 100%; }
+.list-tools button, .filter-panel button { font: inherit; color: var(--accent); cursor: pointer; background: transparent; }
+.list-tools button { display: flex; align-items: center; justify-content: center; gap: 3px; height: 22px; padding: 0 5px; border: 0; border-radius: 6px; white-space: nowrap; }
+.list-tools button:enabled:hover:not([aria-pressed=true], [aria-expanded=true]) { background: var(--ui-hover); }
+.list-tools button:disabled { opacity: .5; cursor: not-allowed; }
+.list-tools .refresh-keys { flex: none; width: 22px; padding: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-keys[aria-busy=true] svg { animation: refresh-keys-spin .85s linear infinite; }
+}
+@keyframes refresh-keys-spin { to { transform: rotate(360deg); } }
+.filter-toggle { display: flex; align-items: center; min-width: 0; border-radius: 6px; }
+.filter-toggle button:first-child { min-width: 0; }
+.filter-toggle svg, .filter-toggle button + button { flex: none; }
+.filter-toggle span { overflow: hidden; text-overflow: ellipsis; }
+.list-tools button[aria-pressed=true], .list-tools button[aria-expanded=true], .filter-toggle.active { background: var(--ui-selected); }
 .filter-panel { flex: 1 0 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 42vh; overflow: auto; padding: 3px 1px; }
 .line { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; }
 .pair, .actions { display: flex; gap: 5px; }

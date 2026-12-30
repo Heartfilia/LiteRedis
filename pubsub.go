@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"LiteRedis/backend/config"
+	redisbackend "LiteRedis/backend/redis"
 	"github.com/redis/go-redis/v9"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -179,17 +180,21 @@ func (a *App) flushPubSub(sess *pubSubSession) {
 func (a *App) PublishMessage(connID, channel, payload string) (int64, error) {
 	channel = strings.TrimSpace(channel)
 	if channel == "" {
+		a.recordPublishOperation(connID, "invalid")
 		return 0, errors.New("invalid: 请填写要发布的频道")
 	}
 	ctx, client, done, err := a.operationClient(connID, 5*time.Second)
 	if err != nil {
+		a.recordPublishOperation(connID, "rejected")
 		return 0, fmt.Errorf("rejected: %w", err)
 	}
 	defer done()
 	n, err := client.Publish(ctx, channel, payload).Result()
 	if err != nil {
+		a.recordPublishOperation(connID, redisbackend.RedisErrorCode(err))
 		return 0, fmt.Errorf("%s: %s", writeResult(err).Code, writeResult(err).Message)
 	}
+	a.recordPublishOperation(connID, "")
 	return n, nil
 }
 

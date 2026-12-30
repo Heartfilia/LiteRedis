@@ -33,6 +33,18 @@ export const vKbdRow = {
   },
 }
 
+// Only wrap at the boundaries. Native date inputs use Tab between segments.
+export function trapDialogTab(event) {
+  const controls = [...event.currentTarget.querySelectorAll('button:enabled, input:enabled, select:enabled')]
+    .filter(el => el.getClientRects().length)
+  const first = controls[0], last = controls.at(-1)
+  if (!controls.includes(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const next = event.shiftKey ? last : first
+    next?.focus()
+  }
+}
+
 // 容器内使用 ↑/↓/Home/End 在行之间移动焦点（单 Tab 站点 + 方向键导航）
 export function moveRovingFocus(event, container, selector) {
   if (!container) return false

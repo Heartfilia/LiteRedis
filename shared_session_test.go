@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"LiteRedis/backend/config"
+	redisbackend "LiteRedis/backend/redis"
 	"github.com/alicebob/miniredis/v2"
 )
 
@@ -26,17 +27,11 @@ func TestSharedAppSessions(t *testing.T) {
 	}
 	mini := miniredis.RunT(t)
 	root := t.TempDir()
-	for _, env := range []string{"HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"} {
-		t.Setenv(env, root)
-	}
-	legacy, err := os.UserConfigDir()
-	if err != nil || !strings.HasPrefix(legacy+string(os.PathSeparator), root+string(os.PathSeparator)) {
-		t.Fatal("legacy path not isolated", err)
-	}
-	if err := os.MkdirAll(filepath.Join(legacy, "LiteRedis"), 0700); err != nil {
+	dir := filepath.Join(root, ".literedis", "config")
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "LiteRedis", "api_token"), []byte(strings.Repeat("a", 32)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "api_token"), []byte(strings.Repeat("a", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -121,7 +116,7 @@ func runSharedSession(t *testing.T, role string) {
 	}
 	app := NewApp()
 	if app.apiServer.Token() != strings.Repeat("a", 32) {
-		t.Fatal("local API did not load the migrated token")
+		t.Fatal("local API did not load the shared token")
 	}
 	app.ctx = context.Background()
 	defer app.manager.DisconnectAll()
@@ -171,6 +166,55 @@ func runSharedSession(t *testing.T, role string) {
 	if result := app.Connect(cfg.ID, version, 2); !result.Success || result.InitDB != 2 || app.apiServer.Start(0) != nil {
 		t.Fatal("installed setup failed")
 	}
+	// A multi-select prefix dialog captures the DB and version when it opens.
+	for _, key := range []string{"orders:1", "users:2", "test:users:2"} {
+		if r := app.CreateKey(cfg.ID, config.CreateKeyRequest{Key: key, Type: "string", StringValue: key, TTL: 60}); !r.Success {
+			t.Fatal(r.Message)
+		}
+	}
+	keys := []string{"orders:1", "users:2"}
+	search := redisbackend.ValueSearchRequest{ID: "loaded", Total: 1, Query: "USERS:", Keys: []redisbackend.ValueSearchKey{{Name: "users:2", Type: "string"}}}
+	if r := app.SearchLoadedValues(cfg.ID, 5, version, search); r.Code != "target_changed" || r.Rows != nil {
+		t.Fatal("search followed DB switch", r)
+	}
+	if r := app.SearchLoadedValues(cfg.ID, 2, version, search); r.Code != "" || len(r.Rows) != 1 || r.Rows[0].Match != "users:" || r.ReadBytes <= 7 {
+		t.Fatal("search missed the session DB", r)
+	}
+	if r := app.PreviewBatchKeys(cfg.ID, keys, 5, version); r.Code != "target_changed" || r.Rows != nil {
+		t.Fatal("batch preview followed DB switch", r)
+	}
+	if r := app.PreviewBatchKeys(cfg.ID, keys, 2, version); r.Code != "" || len(r.Rows) != 2 || r.Rows[0].TTL <= 0 {
+		t.Fatal("unexpected TTL preview", r)
+	}
+	if r := app.BatchDeleteKeys(cfg.ID, keys, 5, version); r.Code != "target_changed" {
+		t.Fatal("delete followed DB switch", r)
+	}
+	if r := app.BatchSetKeysTTL(cfg.ID, keys, -1, 2, version); !r.Success || r.Affected != 2 || len(r.Outcomes) != 2 {
+		t.Fatal("batch PERSIST failed", r)
+	}
+	if r := app.PreviewRenamePrefix(cfg.ID, keys, "", "test:", "add", 5, version); r.Code != "target_changed" || r.Rows != nil {
+		t.Fatal("preview followed a DB switch", r)
+	}
+	if r := app.PreviewRenamePrefix(cfg.ID, keys, "", "test:", "add", 2, version); r.Code != "" || len(r.Rows) != 2 || r.Rows[0].Status != "ready" || r.Rows[1].Status != "conflict" {
+		t.Fatal("unexpected prefix preview", r)
+	}
+	if r := app.BatchRenamePrefix(cfg.ID, keys, "", "test:", "replace", 2, version); r.Code != "invalid" {
+		t.Fatal("empty replacement prefix was accepted", r)
+	}
+	if r := app.BatchRenamePrefix(cfg.ID, keys, "", "test:", "add", 5, version); r.Code != "target_changed" {
+		t.Fatal("prefix operation followed a DB switch", r)
+	}
+	if r := app.BatchRenamePrefix(cfg.ID, keys, "", "test:", "add", 2, version); !r.Success || r.Affected != 1 || r.Failed != 1 ||
+		len(r.Outcomes) != 2 || r.Outcomes[0].Key != "orders:1" || r.Outcomes[0].Status != "success" ||
+		r.Outcomes[1].Key != "users:2" || r.Outcomes[1].Status != "skipped" || r.Outcomes[1].Code != "conflict" {
+		t.Fatal("expected one rename and one skipped destination", r)
+	}
+	if r := app.BatchRenamePrefix(cfg.ID, []string{"test:orders:1"}, "test:", "next:", "replace", 2, version); !r.Success || r.Affected != 1 {
+		t.Fatal("could not replace prefix", r)
+	}
+	if r := app.BatchDeleteKeys(cfg.ID, []string{"next:orders:1", "gone"}, 2, version); !r.Success || r.Affected != 1 || len(r.Outcomes) != 2 || r.Outcomes[1].Status != "skipped" {
+		t.Fatal("unexpected deletion outcomes", r)
+	}
 	file := filepath.Join(root, "import.json")
 	if err := os.WriteFile(file, []byte(`[{"key":"sample","ttl":-1,"type":"string","string":"value"}]`), 0600); err != nil {
 		t.Fatal(err)
@@ -197,6 +241,21 @@ func runSharedSession(t *testing.T, role string) {
 	if err != nil || result.Code != "target_changed" || len(app.ListOperationTasks()) != 0 {
 		t.Fatal("import missed an external protection change", err, result)
 	}
+	if r := app.PreviewRenamePrefix(cfg.ID, keys, "", "blocked:", "add", 2, version); r.Code != "target_changed" || r.Rows != nil {
+		t.Fatal("preview missed an external protection change", r)
+	}
+	if r := app.BatchRenamePrefix(cfg.ID, []string{"users:2"}, "", "blocked:", "add", 2, version); r.Code != "target_changed" {
+		t.Fatal("prefix operation missed an external protection change", r)
+	}
+	if app.BatchDeleteKeys(cfg.ID, keys, 2, version).Code != "target_changed" || app.BatchSetKeysTTL(cfg.ID, keys, 30, 2, version).Code != "target_changed" || app.PreviewBatchKeys(cfg.ID, keys, 2, version).Code != "target_changed" {
+		t.Fatal("batch operation missed an external protection change")
+	}
+	// Start a fresh search so the persisted profile check is exercised, not
+	// the duplicate-batch protection on the already completed search.
+	search.ID = "stale-profile"
+	if r := app.SearchLoadedValues(cfg.ID, 2, version, search); r.Code != "target_changed" || r.Rows != nil {
+		t.Fatal("search reused old profile", r)
+	}
 	if result := app.Connect(cfg.ID, version, 2); result.Success || !result.Stale {
 		t.Fatal("stale window reconnected with unseen settings")
 	}
@@ -213,6 +272,10 @@ func runSharedSession(t *testing.T, role string) {
 	}
 	if info := app.GetLocalAPIInfo(); !info.Running || info.Port != owner.Port || info.Token != owner.Token {
 		t.Fatal("installed service changed")
+	}
+	search.ID = "readonly"
+	if r := app.SearchLoadedValues(cfg.ID, 2, live.UpdatedAt.Format(time.RFC3339Nano), search); r.Code != "" || len(r.Rows) != 1 || r.Rows[0].State != "match" {
+		t.Fatal("search failed in read-only mode", r)
 	}
 	fmt.Println("verified")
 }

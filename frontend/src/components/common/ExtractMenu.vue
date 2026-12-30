@@ -24,7 +24,9 @@
 </template>
 
 <script setup>
-import { onMounted, onBeforeUnmount } from 'vue'
+import { watch } from 'vue'
+import { useWorkspaceStore } from '../../stores/workspace.js'
+import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import { useI18n } from '../../i18n/index.js'
 
 const props = defineProps({
@@ -37,11 +39,11 @@ const props = defineProps({
 const emit = defineEmits(['open', 'copy', 'close'])
 const { t } = useI18n()
 
-function onKeydown(e) {
-  if (e.key === 'Escape' && props.visible) emit('close')
-}
-onMounted(() => document.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+const workspace = useWorkspaceStore()
+watch(() => workspace.activeKeyTab?.id, () => { if (props.visible) emit('close') })
+watch(() => props.visible, (visible, _, clean) => {
+  if (visible) clean(registerEscapeHandler(() => emit('close')))
+}, { immediate: true })
 </script>
 
 <style scoped>

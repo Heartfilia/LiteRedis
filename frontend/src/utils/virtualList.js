@@ -100,7 +100,15 @@ export function useRowVirtualizer(options) {
     scrollTop.value = containerRef.value ? containerRef.value.scrollTop : 0
   }
 
-  return { active, start, end, topPad, bottomPad, measure, syncScroll }
+  function reveal(index) {
+    const el = containerRef.value
+    if (!el || !active.value || index < 0 || index >= count.value) return
+    measure()
+    el.scrollTop = Math.max(0, (index + 0.5) * rowHeight.value - el.clientHeight / 2)
+    syncScroll()
+  }
+
+  return { active, start, end, topPad, bottomPad, measure, syncScroll, reveal }
 }
 
 // —— 变高行 ——
@@ -284,5 +292,13 @@ export function useVariableVirtualizer(options) {
     }
   )
 
-  return { active, start, end, topPad, bottomPad, measureRows }
+  function reveal(index) {
+    const el = containerRef.value
+    if (!el || !active.value || index < 0 || index >= count.value) return
+    measureViewport()
+    el.scrollTop = Math.max(0, offsets.value[index] - el.clientHeight / 3)
+    scrollTop.value = el.scrollTop
+  }
+
+  return { active, start, end, topPad, bottomPad, measureRows, reveal }
 }

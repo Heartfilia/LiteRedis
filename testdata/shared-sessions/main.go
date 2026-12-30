@@ -50,6 +50,23 @@ func seed(db *miniredis.RedisDB, label string) {
 		}
 	}
 	must(db.Set("demo:string", label))
+	// Keep demo:* stable for previous acceptance checks. This separate String
+	// exercises nested paths, repeated text, emoji, escapes and a large integer.
+	must(db.Set("json:profile", fmt.Sprintf(`{"server":%q,"id":9223372036854775807,"users":[{"address":{"city":"🙂上海市"}},{"address":{"city.name":"上海外滩"}}],"escaped":"\u4e0a\u6d77"}`, label)))
+	// Same document in four different row types, including duplicate List items.
+	member := fmt.Sprintf(`{"server":%q,"id":9223372036854775807,"users":[{"city":"🙂上海市"},{"city.name":"上海外滩"}]}`, label)
+	db.HSet("members:hash", "profile", member, "plain", "plain text")
+	_, err := db.Push("members:list", member, "other", member)
+	must(err)
+	_, err = db.SetAdd("members:set", member, "other")
+	must(err)
+	_, err = db.ZAdd("members:zset", 42, member)
+	must(err)
+	// Identical payloads in different fields and entries must remain distinct.
+	_, err = db.XAdd("events:stream", "1-0", []string{"body", member, "payload / copy", member})
+	must(err)
+	_, err = db.XAdd("events:stream", "2-0", []string{"body", member, "note", "plain text"})
+	must(err)
 	must(db.Set("demo:ttl", label))
 	db.SetTTL("demo:ttl", time.Hour)
 	db.HSet("demo:hash", "source", label, "count", "10")
@@ -58,7 +75,7 @@ func seed(db *miniredis.RedisDB, label string) {
 		rows[i] = fmt.Sprintf("%s item %03d", label, i)
 	}
 	rows[0], rows[2] = label+" duplicate", label+" duplicate"
-	_, err := db.Push("demo:list", rows...)
+	_, err = db.Push("demo:list", rows...)
 	must(err)
 	_, err = db.SetAdd("demo:set", label, "sample")
 	must(err)

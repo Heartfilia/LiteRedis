@@ -1,13 +1,18 @@
 import { defineStore } from 'pinia'
-import { scanKeys, getValue, getKeyInfo, deleteKey, renameKey, setTTL, selectDB, dbSize, createKey, batchDeleteKeys, batchSetKeysTTL, batchRenamePrefix } from '../api/wails.js'
+import { scanKeys, getValue, getKeyInfo, deleteKey, renameKey, setTTL, selectDB, dbSize, createKey, executeKeyBatches } from '../api/wails.js'
 import { buildKeyTree } from '../utils/keyTree.js'
-import { projectKeySession } from '../utils/keyFilter.js'
+import { measureKeyRows, needsKeyMeasurements, projectKeySession } from '../utils/keyFilter.js'
 import { useSettingsStore } from './settings.js'
 import { useConnectionsStore } from './connections.js'
 import { isConnectionErrorMessage, formatConnectionLostMessage } from '../utils/connection.js'
-import { confirmDiscardEdits, hasUnsavedEdits } from '../utils/editSafety.js'
+import { confirmDiscardEdits, hasUnsavedEdits, tabHasDraft } from '../utils/editSafety.js'
+import { confirmation } from '../utils/confirm.js'
+import { useI18n } from '../i18n/index.js'
+import { keyTabActions } from './keyTabs.js'
 import { confirmProductionOperation } from '../utils/productionSafety.js'
 import { resolveTTL } from '../utils/ttl.js'
+import { prefixCandidates } from '../utils/keyPrefix.js'
+import { uncertainWrites } from '../utils/writeSafety.js'
 
 function ensureConnSearchEntry(entry) {
   if (Array.isArray(entry)) {
@@ -104,8 +109,13 @@ export const useWorkspaceStore = defineStore('workspace', {
       searchSessions: [],
       activeSessionId: null,
       keyFilter: null,
+      keyListRevision: 0,
+      _batchRetry: null,
 
       selectedKey: null,
+      valueHit: null,
+      keyTabs: [],
+      _tabSequence: 0,
       // 多选模式：批量删除 / 批量设置 TTL
       selectionMode: false,
       selectedKeys: [],
@@ -146,6 +156,7 @@ export const useWorkspaceStore = defineStore('workspace', {
   persistHistory: true,
 
   getters: {
+    activeKeyTab: state => state.keyTabs.find(tab => tab.key === state.selectedKey),
     activeSession: (state) => state.searchSessions.find(s => s.id === state.activeSessionId),
     selectedKeySet: (state) => new Set(state.selectedKeys),
 
@@ -168,10 +179,21 @@ export const useWorkspaceStore = defineStore('workspace', {
     displaySessions: (state) => {
       if (state.keepPrevSearch) {
         // 合并模式：只展示非 * 的搜索结果（* 作为"全量刷新"不显示在合并列表里）
-        return state.searchSessions.filter(s => (s.pattern || '*') !== '*')
+        return state.searchSessions.filter(s => s.exact || (s.pattern || '*') !== '*')
       }
       const s = state.activeSession
       return s ? [s] : []
+    },
+
+    keyListExactOnly() {
+      const conn = useConnectionsStore().connections.find(item => item.id === this.activeConnID)
+      return !!conn?.is_cluster && !conn.allow_cluster_scan
+    },
+
+    canRefreshKeyList() {
+      if (!this.activeConnID || this.activeConfigInvalidated || this._requestTokens.switchDB) return false
+      if (this.keyListExactOnly) return this.displaySessions.some(s => s.exact)
+      return !this.keepPrevSearch || this.displaySessions.length > 0
     },
 
     keyFilterScope() {
@@ -190,6 +212,7 @@ export const useWorkspaceStore = defineStore('workspace', {
   },
 
   actions: {
+    ...keyTabActions,
     _beginRequest(scope, options = {}) {
       const sequence = ++this._requestSequence
       const token = {
@@ -227,8 +250,16 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     _invalidateRequests() {
       this._requestEpoch++
+      this.valueHit = null
+      this._batchRetry = null
       this._requestTokens = {}
       this._loadingKey = null
+      // A cached connection must not restore a spinner for a cancelled read.
+      for (const session of this.searchSessions) session.loading = false
+      for (const tab of this.keyTabs) {
+        tab.loading = false
+        tab.refreshing = false
+      }
     },
 
     async _handleConnectionFailure(error, options = {}) {
@@ -243,6 +274,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (hasUnsavedEdits()) return { success: false, disconnected: true, message }
       if (options.clearKeyValue !== false) {
         this.keyValue = null
+        if (this.activeKeyTab) this.activeKeyTab.value = null
       }
       if (options.setKeyError !== false) {
         this.keyValueError = message
@@ -276,7 +308,13 @@ export const useWorkspaceStore = defineStore('workspace', {
       }))
       this.keyValueLoading = false
       this.keyValueRefreshing = false
-      if (hasUnsavedEdits()) return // Keep the mounted editor, but reject late responses.
+      const keepDrafts = hasUnsavedEdits()
+      for (const tab of this.keyTabs) {
+        if (keepDrafts && tab.value) continue
+        tab.value = null
+        tab.error = message
+      }
+      if (keepDrafts && this.keyValue) return
       this.keyValue = null
       this.keyValueError = message
       this._loadingKey = null
@@ -287,30 +325,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (hasUnsavedEdits()) return
       const request = this._beginRequest('reconnect')
       this.keyValueError = null
-      const connectionsStore = useConnectionsStore()
-      const conn = connectionsStore.connections.find(item => item.id === connId)
-      const clusterExactOnly = !!conn?.is_cluster && !conn?.allow_cluster_scan
-
       // connect() restores the DB before publishing the session. A heartbeat
       // recovery uses the existing client and must not perform a second SELECT.
-      if (this.activeSession?.pattern) {
-        const pattern = this.activeSession.pattern
-        if (clusterExactOnly && pattern === '*') {
-          this.searchSessions = []
-          this.activeSessionId = null
-        } else if (pattern !== '*') {
-          await this.search(pattern)
-        } else {
-          await this.search('*')
-        }
-      } else if (!clusterExactOnly) {
-        await this.search('*')
-      }
+      await this.refreshKeyList({ updateTotal: false })
 
       if (!this._isRequestCurrent(request)) return
 
       if (this.selectedKey) {
-        await this.selectKey(this.selectedKey)
+        await this.selectKey(this.selectedKey, { refresh: true })
       }
 
       if (!this._isRequestCurrent(request)) return
@@ -408,9 +430,11 @@ export const useWorkspaceStore = defineStore('workspace', {
       return updated
     },
 
-    async setActiveConn(id, name, initDB = 0) {
+    async setActiveConn(id, name, initDB = 0, { reconnect = false } = {}) {
+      if (id && id === this.activeConnID && !reconnect && !this.activeConfigInvalidated) return true
       const epoch = this._requestEpoch
-      if (this._requestTokens.switchDB || !await confirmDiscardEdits() || epoch !== this._requestEpoch || this._requestTokens.switchDB) return null
+      const stillCurrent = () => epoch === this._requestEpoch && !this._requestTokens.switchDB
+      if (!stillCurrent() || !await confirmDiscardEdits({ stillCurrent }) || !stillCurrent()) return null
       this._invalidateRequests()
       // 切换连接必须清空多选，否则批量操作会作用到另一个连接的同名 key
       this.selectionMode = false
@@ -425,14 +449,15 @@ export const useWorkspaceStore = defineStore('workspace', {
           searchSessions: this.searchSessions,
           activeSessionId: this.activeSessionId,
           selectedKey: this.selectedKey,
-          keyValue: this.keyValue,
-          keyValueError: this.keyValueError,
-          keyValueLoading: false,
+          // Editors hold the latest saved values and tokens locally. Never
+          // restore a stale GetValue snapshot after the editor was unmounted.
+          keyTabs: this.keyTabs.map(({ key, pinned }) => ({ key, pinned })),
           expandedNodes: { ...(this.expandedNodes[this.activeConnID] || {}) },
         }
       }
 
       this.activeConnID = id
+      this.keyTabs = []
       this.activeConfigInvalidated = false
       this.activeConnName = name
       this._loadingKey = null
@@ -448,11 +473,10 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.keepPrevSearch = s.keepPrevSearch ?? false
         this.searchSessions = s.searchSessions
         this.activeSessionId = s.activeSessionId
-        this.selectedKey = s.selectedKey
-        this.keyValue = s.keyValue
-        this.keyValueError = s.keyValueError
-        this.keyValueLoading = false
-        this.keyValueRefreshing = false
+        for (const saved of s.keyTabs || []) this._newKeyTab(saved.key, saved.pinned)
+        const active = this.keyTabs.find(tab => tab.key === s.selectedKey)
+        this._activateKeyTab(active)
+        if (active && !reconnect) void this._readKeyTab(active)
         this.expandedNodes[id] = { ...(s.expandedNodes || this.expandedNodes[id] || {}) }
         return true
       }
@@ -518,7 +542,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this._autoExpandSessionId = null
     },
 
-    async fetchTotalKeys() {
+    async fetchTotalKeys({ preserveEditor = false } = {}) {
       if (!this.activeConnID) return
       const request = this._beginRequest('totalKeys')
       try {
@@ -527,7 +551,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.totalKeys = total
       } catch (e) {
         if (!this._isRequestCurrent(request)) return
-        await this._handleConnectionFailure(e)
+        await this._handleConnectionFailure(e, { clearKeyValue: !preserveEditor, setKeyError: !preserveEditor })
       } finally {
         this._finishRequest(request)
       }
@@ -616,19 +640,20 @@ export const useWorkspaceStore = defineStore('workspace', {
       this._saveSearchHistory()
     },
 
-    async search(pattern) {
-      if (!this.activeConnID) return
+    async search(pattern, { exact = false } = {}) {
+      if (!this.activeConnID || this.activeConfigInvalidated || this._requestTokens.switchDB || (!exact && this.keyListExactOnly)) return
+      this._invalidateRequestScope('refreshKeys')
       // 新的搜索会替换当前列表，旧选中项已不可见，必须清空，
       // 否则批量删除会作用到看不见的 key 上
       this.selectionMode = false
       this.selectedKeys = []
       this.selectionAnchor = null
       this._recordSearchHistory(pattern)
-      const settingsStore = useSettingsStore()
       const sessionId = `${Date.now()}-${++this._requestSequence}`
       const session = {
         id: sessionId,
         pattern: pattern || '*',
+        exact,
         keys: [],
         treeData: [],
         loading: true,
@@ -637,51 +662,47 @@ export const useWorkspaceStore = defineStore('workspace', {
         hasMore: false,
       }
 
-      if (!this.keepPrevSearch) {
+      if (!this.keepPrevSearch || (!exact && session.pattern === '*')) {
         this.searchSessions = [session]
       } else {
-        // keepPrevSearch = true 时，如果 pattern 是 * 则不保留（直接替换全部）
-        if ((pattern || '*') === '*') {
-          this.searchSessions = [session]
-        } else {
-          this.searchSessions = this.searchSessions.filter(s => s.pattern !== session.pattern)
-          this.searchSessions.push(session)
-        }
+        this.searchSessions = this.searchSessions.filter(s => s.pattern !== session.pattern)
+        this.searchSessions.push(session)
       }
       this.activeSessionId = sessionId
-      const request = this._beginRequest(`keys:${sessionId}`)
+      await this._loadKeyPage(sessionId, 'search')
+    },
 
+    async searchExact(key) {
+      if (key) await this.search(key, { exact: true })
+    },
+
+    // Keep the same session IDs: a new search would clear the applied filter,
+    // close its panel and, for an exact lookup, replace the editor preview.
+    async refreshKeyList({ afterWrite = false, updateTotal = true } = {}) {
+      if (!this.canRefreshKeyList || (this._requestTokens.refreshKeys && !afterWrite)) return
+      if (!this.displaySessions.length) {
+        const epoch = this._requestEpoch
+        await this.search('*')
+        if (updateTotal && this._requestEpoch === epoch) await this.fetchTotalKeys({ preserveEditor: true })
+        return
+      }
+      const request = this._beginRequest('refreshKeys')
+      const scope = this.keyFilterScope
+      const current = () => this._isRequestCurrent(request) && this.keyFilterScope === scope && !this._requestTokens.switchDB
+      this.selectionMode = false
+      this.clearSelection()
       try {
-        const count = settingsStore.loaded ? settingsStore.keyScanCount : 0
-        const result = await scanKeys(request.connID, pattern || '*', count, 0)
-        if (!this._isRequestCurrent(request)) return
-        const idx = this.searchSessions.findIndex(s => s.id === sessionId)
-        const keys = result.keys || []
-        if (idx !== -1) {
-          this.searchSessions[idx] = {
-            ...this.searchSessions[idx],
-            keys,
-            treeData: buildKeyTree(keys),
-            loading: false,
-            cursor: result.next_cursor || 0,
-            hasMore: result.has_more || false,
-          }
+        // Refresh the first page of each visible group, without starting an
+        // unbounded number of concurrent Redis requests in merged mode.
+        let updated = false
+        for (const { id } of this.displaySessions) {
+          if (!current()) return
+          if (await this._loadKeyPage(id, 'refresh')) updated = true
         }
-        // 搜索了具体 pattern 且有有效数据时，标记为自动展开
-        if ((pattern || '*') !== '*' && keys.length > 0) {
-          this._autoExpandSessionId = sessionId
-        }
-      } catch (e) {
-        if (!this._isRequestCurrent(request)) return
-        await this._handleConnectionFailure(e, { clearKeyValue: false, setKeyError: false })
-        if (!this._isRequestCurrent(request)) return
-        const idx = this.searchSessions.findIndex(s => s.id === sessionId)
-        if (idx !== -1) {
-          this.searchSessions[idx] = {
-            ...this.searchSessions[idx],
-            loading: false,
-            error: e.message || String(e),
-          }
+        if (!current()) return
+        if (updated) {
+          this.keyListRevision++
+          if (updateTotal) await this.fetchTotalKeys({ preserveEditor: true })
         }
       } finally {
         this._finishRequest(request)
@@ -690,124 +711,80 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     async loadMoreKeys(sessionId) {
       const session = this.searchSessions.find(s => s.id === sessionId)
-      if (!session || !session.hasMore || session.loading) return
-      const settingsStore = useSettingsStore()
-      const count = settingsStore.loaded ? settingsStore.keyScanCount : 0
-
-      const idx = this.searchSessions.findIndex(s => s.id === sessionId)
-      if (idx !== -1) {
-        this.searchSessions[idx] = { ...this.searchSessions[idx], loading: true, error: null }
-      }
-      const request = this._beginRequest(`keys:${sessionId}`)
-
-      try {
-        const result = await scanKeys(request.connID, session.pattern, count, session.cursor)
-        if (!this._isRequestCurrent(request)) return
-        const currentIdx = this.searchSessions.findIndex(s => s.id === sessionId)
-        if (currentIdx !== -1) {
-          // SCAN may repeat keys across pages; keep one row per Redis key.
-          const mergedKeys = [...new Map([
-            ...this.searchSessions[currentIdx].keys,
-            ...(result.keys || []),
-          ].map(key => [key.name, key])).values()]
-          this.searchSessions[currentIdx] = {
-            ...this.searchSessions[currentIdx],
-            keys: mergedKeys,
-            treeData: buildKeyTree(mergedKeys),
-            loading: false,
-            cursor: result.next_cursor || 0,
-            hasMore: result.has_more || false,
-          }
-        }
-      } catch (e) {
-        if (!this._isRequestCurrent(request)) return
-        await this._handleConnectionFailure(e, { clearKeyValue: false, setKeyError: false })
-        if (!this._isRequestCurrent(request)) return
-        const currentIdx = this.searchSessions.findIndex(s => s.id === sessionId)
-        if (currentIdx !== -1) {
-          this.searchSessions[currentIdx] = {
-            ...this.searchSessions[currentIdx],
-            loading: false,
-            error: e.message || String(e),
-          }
-        }
-      } finally {
-        this._finishRequest(request)
-      }
+      if (!session?.hasMore || session.loading || this._requestTokens.refreshKeys) return
+      await this._loadKeyPage(sessionId, 'append')
     },
 
-    /**
-     * 精确 key 搜索：不走 SCAN，直接用 GetKeyInfo 构造只含这一个 key 的 session，
-     * 并同时触发右侧 value 加载。key 不存在时 session 显示为空列表。
-     */
-    async searchExact(key) {
-      if (!this.activeConnID) return
-      this._recordSearchHistory(key)
-      const selectionSequence = this._selectionSequence
-      const sessionId = `${Date.now()}-${++this._requestSequence}`
-      const session = {
-        id: sessionId,
-        pattern: key,
-        keys: [],
-        treeData: [],
-        loading: true,
-        error: null,
-      }
-      if (!this.keepPrevSearch) {
-        this.searchSessions = [session]
-      } else {
-        this.searchSessions = this.searchSessions.filter(s => s.pattern !== key)
-        this.searchSessions.push(session)
-      }
-      this.activeSessionId = sessionId
+    async _loadKeyPage(sessionId, mode) {
+      const idx = this.searchSessions.findIndex(s => s.id === sessionId)
+      if (idx < 0 || this.activeConfigInvalidated || this._requestTokens.switchDB) return false
+      const session = this.searchSessions[idx]
+      if (!session.exact && this.keyListExactOnly) return false
+      const append = mode === 'append'
+      const settings = useSettingsStore()
+      const count = settings.loaded ? settings.keyScanCount : 0
+      this.searchSessions[idx] = { ...session, loading: true, error: null }
       const request = this._beginRequest(`keys:${sessionId}`)
-
+      const index = () => this.searchSessions.findIndex(s => s.id === sessionId)
+      const stale = () => !this._isRequestCurrent(request) || index() === -1
       try {
-        const info = await getKeyInfo(request.connID, key)
-        if (!this._isRequestCurrent(request)) return
-        const idx = this.searchSessions.findIndex(s => s.id === sessionId)
-        // info.name 是 key 名，info.type === 'none' 表示 key 不存在
-        const exists = info && info.name && info.type && info.type !== 'none'
-        if (idx !== -1) {
-          const keys = exists ? [info] : []
-          this.searchSessions[idx] = {
-            ...this.searchSessions[idx],
-            keys,
-            treeData: buildKeyTree(keys),
-            loading: false,
+        let result
+        if (session.exact) {
+          const info = await getKeyInfo(request.connID, session.pattern)
+          result = { keys: info?.name && info.type && info.type !== 'none' ? [info] : [] }
+        } else {
+          result = await scanKeys(request.connID, session.pattern, count, append ? session.cursor : 0)
+        }
+        if (stale()) return false
+        let keys = result.keys || []
+        let error = null
+        // An explicit refresh/continuation under a size or count filter needs
+        // fresh measurements for this page only. Never reuse old snapshot data.
+        if (mode !== 'search' && needsKeyMeasurements(this.keyFilter)) {
+          try {
+            const measured = await measureKeyRows(request.connID, request.db, keys, stale)
+            if (!measured || stale()) return false
+            keys = measured(keys)
+          } catch {
+            if (stale()) return false
+            error = useI18n().t('keyTree.refreshMetadataFailed')
           }
         }
-        if (exists) {
+        const current = this.searchSessions[index()]
+        if (append) {
+          // SCAN can return the same key on multiple pages.
+          keys = [...new Map([...current.keys, ...keys].map(key => [key.name, key])).values()]
+        }
+        this.searchSessions[index()] = {
+          ...current, keys, treeData: buildKeyTree(keys), loading: false, error,
+          cursor: result.next_cursor || 0, hasMore: !!result.has_more,
+        }
+        if (mode === 'search' && keys.length && session.pattern !== '*') {
           this._autoExpandSessionId = sessionId
-          if (this._selectionSequence === selectionSequence) {
-            await this.selectKey(key)
-          }
         }
+        if (mode === 'search' && session.exact && keys.length && this._selectionSequence === request.selection) {
+          await this.selectKey(session.pattern)
+        }
+        return true
       } catch (e) {
-        if (!this._isRequestCurrent(request)) return
+        if (stale()) return false
         await this._handleConnectionFailure(e, { clearKeyValue: false, setKeyError: false })
-        if (!this._isRequestCurrent(request)) return
-        const idx = this.searchSessions.findIndex(s => s.id === sessionId)
-        if (idx !== -1) {
-          this.searchSessions[idx] = {
-            ...this.searchSessions[idx],
-            loading: false,
-            error: e.message || String(e),
-          }
-        }
+        if (stale()) return false
+        // Retain the previous rows and cursor until a replacement succeeds.
+        this.searchSessions[index()] = { ...this.searchSessions[index()], loading: false, error: e.message || String(e) }
+        return false
       } finally {
         this._finishRequest(request)
       }
     },
 
     async closeSession(id) {
-      if (!await confirmDiscardEdits()) return
       this._invalidateRequestScope(`keys:${id}`)
       this.searchSessions = this.searchSessions.filter(s => s.id !== id)
       if (this.activeSessionId === id) {
         this.activeSessionId = this.searchSessions.at(-1)?.id ?? null
       }
-      if (!this.searchSessions.length) {
+      if (!this.searchSessions.length && !this.keyTabs.length) {
         this._invalidateRequestScope('keyValue')
         this.selectedKey = null
         this.keyValue = null
@@ -819,26 +796,13 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     async removeSession(sessionId) {
-      if (!await confirmDiscardEdits()) return
-      this._invalidateRequestScope(`keys:${sessionId}`)
-      this.searchSessions = this.searchSessions.filter(s => s.id !== sessionId)
-      if (this.activeSessionId === sessionId) {
-        this.activeSessionId = this.searchSessions.at(-1)?.id ?? null
-      }
-      if (!this.searchSessions.length) {
-        this._invalidateRequestScope('keyValue')
-        this.selectedKey = null
-        this.keyValue = null
-        this.keyValueError = null
-        this.keyValueLoading = false
-        this.keyValueRefreshing = false
-        this._loadingKey = null
-      }
+      return this.closeSession(sessionId)
     },
 
     // Close only the key view, leaving the connection, DB and search intact.
     async closeCurrentKey() {
       if (!this.selectedKey) return false
+      if (this.activeKeyTab) return this.closeKeyTabs(this.activeKeyTab.id)
       const connID = this.activeConnID
       const db = this.currentDB
       const key = this.selectedKey
@@ -859,48 +823,72 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /**
      * 选中一个 key，立即更新 selectedKey（UI 即时响应），
-     * 异步加载 value。使用"令牌"机制丢弃过时的响应：
-     * 若用户在本次请求返回前又点击了其他 key，本次结果自动丢弃。
+     * 已打开的标签各自接收异步结果；替换预览、关闭、切库后丢弃过期响应。
      */
     async selectKey(key, options = {}) {
       const epoch = this._requestEpoch
-      if (this.activeConfigInvalidated || this._requestTokens.switchDB || !await confirmDiscardEdits()) return
-      if (this._requestEpoch !== epoch || this._requestTokens.switchDB) return
-      if (options.sourceRequest && !this._isRequestCurrent(options.sourceRequest)) return
-      const preserveCurrentValue = options?.preserveCurrentValue === true
-      this._selectionSequence++
-      // 立即切换选中状态，让 UI 即时响应
-      this.selectedKey = key
-      if (key) this.recordRecentKey(key)
-      this.keyValueError = null
-      if (!preserveCurrentValue) {
-        this.keyValue = null
+      if (!key || !this.activeConnID || confirmation.value || this._requestTokens.switchDB) return
+      const hit = options.valueHit?.key === key ? options.valueHit : null
+      if (hit && !options.isCurrentHit?.()) return
+      const existing = this.keyTabs.find(tab => tab.key === key)
+      if (this.activeConfigInvalidated && (!existing?.value || options.refresh)) return
+      if (existing && existing === this.activeKeyTab && !options.refresh && (existing.value || existing.loading)) {
+        if (options.pin) existing.pinned = true
+        if (hit) this.valueHit = { tabID: existing.id, row: hit }
+        return
       }
-      this.keyValueLoading = !preserveCurrentValue
-      this.keyValueRefreshing = preserveCurrentValue
-      const request = this._beginRequest('keyValue', { key, requireSelectedKey: true })
-      this._loadingKey = key
+      // Switching tabs keeps drafts mounted. Only an explicit reload can
+      // replace a draft, and then only the requested one.
+      const tabIds = options.refresh && existing ? [existing.id] : []
+      const sequence = this._selectionSequence
+      const stillCurrent = () => this._requestEpoch === epoch && !this._requestTokens.switchDB &&
+        (!options.refresh || sequence === this._selectionSequence) && (!hit || options.isCurrentHit?.())
+      if (!await confirmDiscardEdits({ tabIds, stillCurrent }) || !stillCurrent()) return
+      const tab = this._openKeyTab(key, !!options.pin)
+      if (!tab) return
+      this._activateKeyTab(tab)
+      if (hit) this.valueHit = { tabID: tab.id, row: hit }
+      if ((tab.value || tab.loading || tab.error) && !options.refresh) return
+      await this._readKeyTab(tab, options.preserveCurrentValue === true && !!tab.value, hit)
+    },
+
+    async _readKeyTab(tab, preserveCurrentValue = false, hit = null) {
+      const key = tab.key
+      const pendingJump = preserveCurrentValue && hit ? this.valueHit : null
+      if (!preserveCurrentValue) tab.value = null
+      tab.loading = !preserveCurrentValue
+      tab.refreshing = preserveCurrentValue
+      tab.error = null
+      this._syncActiveKeyTab(tab)
+      const request = this._beginRequest(`value:${tab.id}`, { key })
+      const current = () => this._isRequestCurrent(request) && this.keyTabs.includes(tab) && tab.key === key
 
       try {
-        const result = await getValue(request.connID, key, 0, 0, '', '', this._findKeyType(key))
+        // Jump directly to a matching list page on a fresh open. Existing
+        // tabs keep their continuous prefix, drafts, member search and sort.
+        const listHit = hit?.type === 'list' && hit.kind === 'index'
+        const index = listHit ? Number(hit.location) : 0
+        const size = listHit ? useSettingsStore().listLoadCount || 20 : 1
+        const start = Number.isInteger(index) && index > 0 && index < 1000 ? Math.floor(index / size) * size : 0
+        const result = await getValue(request.connID, key, 0, start, '', '', listHit ? 'list-window' : this._findKeyType(key))
 
-        if (!this._isRequestCurrent(request)) return
-
-        this.keyValue = result
-        this.keyValueError = null
+        if (!current() || tabHasDraft(tab.id) || (pendingJump && this.valueHit !== pendingJump)) return
+        if (listHit && result.type !== 'list') throw new Error(useI18n().t('keyEditor.reload'))
+        tab.value = start ? { ...result, listStart: start } : result
+        this._setTabTTL(tab, result.ttl)
       } catch (e) {
-        if (!this._isRequestCurrent(request)) return
-
-        if (!preserveCurrentValue) {
-          this.keyValue = null
+        if (!current()) return
+        const disconnected = tab === this.activeKeyTab && await this._handleConnectionFailure(e, { clearKeyValue: false, setKeyError: false })
+        if (current()) {
+          const message = disconnected?.message || e.message || String(e)
+          if (!preserveCurrentValue) tab.error = message
+          else if (tab === this.activeKeyTab) useConnectionsStore().showGlobalToast(message, false)
         }
-        const disconnected = await this._handleConnectionFailure(e)
-        if (this._isRequestCurrent(request)) this.keyValueError = disconnected?.message || e.message || String(e)
       } finally {
-        if (this._isRequestCurrent(request)) {
-          this.keyValueLoading = false
-          this.keyValueRefreshing = false
-          this._loadingKey = null
+        if (current()) {
+          tab.loading = false
+          tab.refreshing = false
+          this._syncActiveKeyTab(tab)
         }
         this._finishRequest(request)
       }
@@ -1064,11 +1052,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         const nextKeys = session.keys.filter(item => !drop.has(item?.name))
         return { ...session, keys: nextKeys, treeData: buildKeyTree(nextKeys) }
       })
-      if (this.selectedKey && drop.has(this.selectedKey)) {
-        this.selectedKey = null
-        this.keyValue = null
-        this.keyValueError = null
-      }
+      this._removeKeyTabs(keys)
     },
 
     _canWriteSelection(keys, connID, db, epoch, environment) {
@@ -1080,102 +1064,119 @@ export const useWorkspaceStore = defineStore('workspace', {
         keys.every((key, i) => key === this.selectedKeys[i] && (!this.keyFilter || this.filteredKeyNames.has(key)))
     },
 
-    async batchDeleteSelected() {
-      const keys = [...this.selectedKeys]
-      if (!keys.length || !this.activeConnID) return { success: false }
-      const connID = this.activeConnID
-      const db = this.currentDB
-      const connection = useConnectionsStore().connections.find(item => item.id === connID)
-      const epoch = this._requestEpoch
-      const environment = connection?.environment
-      if (!await confirmProductionOperation(connection, db, 'delete', keys.length)) return { success: false, cancelled: true }
-      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
-      try {
-        const result = await batchDeleteKeys(connID, keys)
-        if (!result?.success) {
-          useConnectionsStore().showGlobalToast(result?.message || 'Batch delete failed', false)
-          return result || { success: false }
-        }
-        if (epoch !== this._requestEpoch || connID !== this.activeConnID || db !== this.currentDB) return { ...result, stale: true }
-        this._dropKeysFromSessions(keys)
-        this.totalKeys = Math.max(0, (this.totalKeys || 0) - (result.affected || 0))
-        this.selectedKeys = []
-        return result
-      } catch (e) {
-        useConnectionsStore().showGlobalToast(e?.message || String(e), false)
-        return { success: false, message: e?.message || String(e) }
-      }
+    batchDeleteSelected(reviewedKeys, controls) {
+      return this._executeBatch({ action: 'delete' }, reviewedKeys, controls)
     },
 
-    async batchSetTTLSelected(input) {
+    async batchSetTTLSelected(input, reviewedKeys, controls) {
       if (resolveTTL(input) === null) return { success: false, code: 'invalid_ttl' }
-      const keys = [...this.selectedKeys]
-      if (!keys.length || !this.activeConnID) return { success: false }
-      const connID = this.activeConnID
-      const db = this.currentDB
-      const epoch = this._requestEpoch
-      const isCurrent = () => epoch === this._requestEpoch && connID === this.activeConnID && db === this.currentDB
-      const connection = useConnectionsStore().connections.find(item => item.id === connID)
-      const environment = connection?.environment
-      const sameSelection = () => this._canWriteSelection(keys, connID, db, epoch, environment)
-      if (!await confirmProductionOperation(connection, db, 'ttl', keys.length)) return { success: false, cancelled: true }
-      if (!isCurrent() || !sameSelection()) return { success: false, cancelled: true }
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!isCurrent() || !sameSelection()) return { success: false, cancelled: true }
-      const ttlSec = resolveTTL(input)
-      if (ttlSec === null) return { success: false, code: 'invalid_ttl' }
-      try {
-        const result = await batchSetKeysTTL(connID, keys, ttlSec)
-        if (!result?.success) return result || { success: false }
-        // Counts alone cannot tell us which keys were missing or already persistent.
-        if (result.affected !== keys.length || result.failed > 0) {
-          return { ...result, success: false, code: 'incomplete_ttl' }
-        }
-        if (!isCurrent()) return { ...result, stale: true }
-        const target = new Set(keys)
-        this.searchSessions = this.searchSessions.map(session => {
-          const nextKeys = session.keys.map(item => (target.has(item?.name) ? { ...item, ttl: ttlSec } : item))
-          return { ...session, keys: nextKeys, treeData: buildKeyTree(nextKeys) }
-        })
-        if (this.keyValue && target.has(this.keyValue.key)) {
-          this.keyValue.ttl = ttlSec
-          this.ttlRevision++
-        }
-        if (sameSelection()) this.selectedKeys = []
-        return result
-      } catch (e) {
-        return { success: false, message: e?.message || String(e) }
+      const ttl = input?.mode === 'at' ? { mode: 'at', localTime: input.localTime } : resolveTTL(input)
+      return this._executeBatch({ action: 'ttl', ttl }, reviewedKeys, controls)
+    },
+
+    _applyConfirmedTTLs(keys, deadlines) {
+      const now = Date.now()
+      const ttls = new Map(keys.map(key => {
+        const deadline = deadlines.get(key)
+        return [key, deadline === -1 ? -1 : Math.max(0, Math.ceil((deadline - now) / 1000))]
+      }))
+      this.searchSessions = this.searchSessions.map(session => {
+        const nextKeys = session.keys.map(item => ttls.has(item.name) ? { ...item, ttl: ttls.get(item.name) } : item)
+        return { ...session, keys: nextKeys, treeData: buildKeyTree(nextKeys) }
+      })
+      for (const tab of this.keyTabs) {
+        if (ttls.has(tab.key)) this._setTabTTL(tab, ttls.get(tab.key))
+      }
+      if (this.keyValue && ttls.has(this.keyValue.key)) {
+        this.keyValue.ttl = ttls.get(this.keyValue.key)
+        this.ttlRevision++
       }
     },
 
-    async batchRenameSelectedPrefix(oldPrefix, newPrefix) {
-      const keys = [...this.selectedKeys]
-      if (!keys.length || !this.activeConnID) return { success: false }
+    // Refresh clears the tree selection. A retry is authorized separately by
+    // the current dialog's last report and the original, unchanged destination.
+    canRecheckBatch(ticket) {
+      const retry = this._batchRetry
+      if (!retry || retry.id !== ticket || this.activeConfigInvalidated || this._requestTokens.switchDB ||
+          this.activeConnID !== retry.connID || this.currentDB !== retry.db || this._requestEpoch !== retry.epoch ||
+          this.selectedKeys.length || uncertainWrites.value.some(item => item.connID === retry.connID)) return false
+      const connections = useConnectionsStore()
+      const profile = connections.connections.find(c => c.id === retry.connID)
+      return !!profile && connections.isConnected(retry.connID) && !connections.isReadOnly(retry.connID) &&
+        profile.environment === retry.environment && profile.updated_at === retry.version
+    },
+
+    releaseBatchReport(ticket) {
+      if (this._batchRetry?.id === ticket) this._batchRetry = null
+    },
+
+    async batchRenameSelectedPrefix(oldPrefix, newPrefix, mode = 'replace', reviewedKeys, controls = {}) {
+      if (!newPrefix.trim() || oldPrefix === newPrefix) return { success: false, code: 'invalid' }
+      return this._executeBatch({ action: 'rename', oldPrefix, newPrefix, mode }, reviewedKeys, controls)
+    },
+
+    async _executeBatch(operation, reviewedKeys, controls = {}) {
+      const { action, oldPrefix, mode, ttl } = operation
+      const cancelled = { success: false, cancelled: true }
+      const ticket = controls.retryTicket
+      const retry = ticket == null ? null : this._batchRetry
+      const signature = JSON.stringify(operation)
+      if (ticket != null && (!this.canRecheckBatch(ticket) || retry.signature !== signature)) return cancelled
+      const keys = retry ? retry.keys : [...this.selectedKeys]
+      const matching = action === 'rename' ? prefixCandidates(keys, mode, oldPrefix) : keys
+      if (!Array.isArray(reviewedKeys)) return { success: false, cancelled: true }
+      const approved = new Set(reviewedKeys)
+      const candidates = matching.filter(key => approved.has(key))
+      if (approved.size !== reviewedKeys.length || candidates.length !== reviewedKeys.length) return { success: false, cancelled: true }
+      if (!this.activeConnID || !candidates.length || !['rename', 'delete', 'ttl'].includes(action)) {
+        return { success: false, code: 'invalid' }
+      }
       const connID = this.activeConnID
       const db = this.currentDB
-      const connection = useConnectionsStore().connections.find(item => item.id === connID)
+      const connections = useConnectionsStore()
+      const connection = connections.connections.find(item => item.id === connID)
       const epoch = this._requestEpoch
       const environment = connection?.environment
-      if (!await confirmProductionOperation(connection, db, 'rename', keys.length)) return { success: false, cancelled: true }
-      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
-      if (!await confirmDiscardEdits()) return { success: false, cancelled: true }
-      if (!this._canWriteSelection(keys, connID, db, epoch, environment)) return { success: false, cancelled: true }
+      const version = connection?.updated_at
+      const stillCurrent = () => !controls.signal?.aborted && (!controls.isActive || controls.isActive()) && (retry ? this.canRecheckBatch(ticket) :
+        this._canWriteSelection(keys, connID, db, epoch, environment) &&
+        connections.connections.find(item => item.id === connID)?.updated_at === version)
+      if (!stillCurrent() || !await confirmProductionOperation(connection, db, action, candidates.length) || !stillCurrent()) return cancelled
+      if (uncertainWrites.value.some(item => item.connID === connID)) return { success: false, code: 'outcome_unknown', message: useI18n().t('reliability.outcomeUnknown') }
+      const message = action === 'ttl' ? useI18n().t('batchKeys.draft') : undefined
+      if (!await confirmDiscardEdits({ tabIds: this._tabIdsFor(candidates), stillCurrent, discardOnUnmount: true, message }) || !stillCurrent()) return cancelled
+      if (action === 'ttl' && resolveTTL(ttl) === null) return { success: false, code: 'invalid_ttl' }
+      const deadlines = new Map()
       try {
-        const result = await batchRenamePrefix(connID, keys, oldPrefix, newPrefix)
-        if (!result?.success) {
-          useConnectionsStore().showGlobalToast(result?.message || 'Batch rename failed', false)
-          return result || { success: false }
+        const result = await executeKeyBatches(connID, candidates, operation, db, version || '', {
+          stillCurrent, onProgress: controls.onProgress, signal: controls.signal,
+          onTTL(batch, seconds) {
+            const deadline = seconds === -1 ? -1 : Date.now() + seconds * 1000
+            for (const key of batch) deadlines.set(key, deadline)
+          },
+        })
+        if (!result?.outcomes) return result || { success: false }
+        if (epoch !== this._requestEpoch || connID !== this.activeConnID || db !== this.currentDB ||
+          connections.connections.find(item => item.id === connID)?.updated_at !== version) return { ...result, stale: true }
+        const done = result.outcomes.filter(row => row.status === 'success').map(row => row.key)
+        const failed = result.outcomes.filter(row => row.status === 'failed').map(row => row.key)
+        this._batchRetry = null
+        if (failed.length && result.code !== 'target_changed' && !result.outcomes.some(row => row.status === 'unknown') &&
+          !uncertainWrites.value.some(item => item.connID === connID)) {
+          result.retryTicket = ++this._requestSequence
+          this._batchRetry = { id: result.retryTicket, keys: failed, signature, connID, db, epoch, version, environment }
         }
-        if (epoch !== this._requestEpoch || connID !== this.activeConnID || db !== this.currentDB) return { ...result, stale: true }
-        this.selectedKeys = []
-        // key 名称变了，重新拉一次当前搜索，保证列表与实际一致
-        const pattern = this.activeSession?.pattern
-        if (pattern) await this.search(pattern)
+        this.clearSelection()
+        this.selectionMode = false
+        if (done.length && action === 'rename') this._removeKeyTabs(done)
+        if (done.length && action === 'delete') {
+          this._dropKeysFromSessions(done)
+          this.totalKeys = Math.max(0, (this.totalKeys || 0) - done.length)
+        }
+        if (done.length && action === 'ttl') this._applyConfirmedTTLs(done, deadlines)
+        if (this.displaySessions.length && result.code !== 'target_changed') await this.refreshKeyList({ afterWrite: true })
         return result
       } catch (e) {
-        useConnectionsStore().showGlobalToast(e?.message || String(e), false)
         return { success: false, message: e?.message || String(e) }
       }
     },
@@ -1184,7 +1185,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!this.selectedKey || !this.activeConnID || this._requestTokens.deleteKey || this._requestTokens.switchDB) return { success: false, cancelled: true }
       const deletedKey = this.selectedKey
       const request = this._beginRequest('deleteKey', { key: deletedKey, requireSelectedKey: true })
-      if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
+      if (!await confirmDiscardEdits({ tabIds: this._tabIdsFor([deletedKey]) }) || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
         this._finishRequest(request)
         return { success: false, cancelled: true }
       }
@@ -1226,14 +1227,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         }
       })
       this.totalKeys = Math.max(0, (this.totalKeys || 0) - 1)
-      this.selectedKey = null
-      this.keyValue = null
-      this.keyValueError = null
-      this.keyValueLoading = false
-      this.keyValueRefreshing = false
-      if (this._loadingKey === deletedKey) {
-        this._loadingKey = null
-      }
+      this._removeKeyTabs([deletedKey])
       this._finishRequest(request)
       return result
     },
@@ -1245,7 +1239,9 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       const request = this._beginRequest('renameKey', { key: oldKey, requireSelectedKey: true })
       try {
-        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
+        const dest = this.keyTabs.find(tab => tab.key === newKey)
+        if (dest && tabHasDraft(dest.id)) return { success: false, message: useI18n().t('keyTabs.existingDraft') }
+        if (!await confirmDiscardEdits({ tabIds: this._tabIdsFor([oldKey]) }) || !this._isRequestCurrent(request) || this._requestTokens.switchDB) {
           return { success: false, cancelled: true }
         }
         const result = await renameKey(request.connID, oldKey, newKey)
@@ -1264,7 +1260,12 @@ export const useWorkspaceStore = defineStore('workspace', {
         })
         this.clearSelection()
         this._upsertKeyIntoSessions({ type: this.keyValue?.type, ttl: this.keyValue?.ttl, ...info, name: newKey })
-        await this.selectKey(newKey, { sourceRequest: request })
+        if (dest) this._removeKeyTabs([newKey])
+        const tab = this.activeKeyTab || this._newKeyTab(newKey)
+        tab.key = newKey
+        tab.pinned = true
+        this._activateKeyTab(tab)
+        await this._readKeyTab(tab)
         return result
       } finally {
         this._finishRequest(request)
@@ -1277,7 +1278,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       const key = this.selectedKey
       const request = this._beginRequest('setTTL', { key, requireSelectedKey: true })
       try {
-        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request) || this._requestTokens.switchDB) return { success: false, cancelled: true }
+        if (!await confirmDiscardEdits({ tabIds: this._tabIdsFor([key]) }) || !this._isRequestCurrent(request) || this._requestTokens.switchDB) return { success: false, cancelled: true }
         const ttlSec = resolveTTL(input)
         if (ttlSec === null) return { success: false, code: 'invalid_ttl' }
         const result = await setTTL(request.connID, key, ttlSec)
@@ -1291,6 +1292,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         }
         if (this.keyValue?.key === key) {
           this.keyValue.ttl = ttlSec
+          this._setTabTTL(this.activeKeyTab, ttlSec)
           this.ttlRevision++
         }
         this._updateKeyMetadata(key, { ttl: ttlSec })
@@ -1359,6 +1361,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       }
       this._invalidateRequests()
       this._selectionSequence++
+      this.keyTabs = []
       this.currentDB = db
       this.totalKeys = 0
       this.selectionMode = false
@@ -1378,7 +1381,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!this.activeConnID || this.activeConfigInvalidated || this._requestTokens.switchDB) return cancelled
       const request = this._beginRequest('switchDB')
       try {
-        if (!await confirmDiscardEdits() || !this._isRequestCurrent(request)) return cancelled
+        if (!await confirmDiscardEdits({ stillCurrent: () => this._isRequestCurrent(request) }) || !this._isRequestCurrent(request)) return cancelled
         const result = await selectDB(request.connID, db)
         if (!this._isRequestCurrent(request)) return { ...result, stale: true }
         if (!result.success) return await this._handleConnectionFailure(result.message) || result

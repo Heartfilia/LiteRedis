@@ -21,10 +21,10 @@ for (const language of ['zh', 'en']) {
       window.__productionCalls = []
       const original = window.go.main.App
       window.go.main.App = new Proxy(original, { get(target, method) {
-        if (method === 'BatchDeleteKeys') return async (...args) => { window.__productionCalls.push(args); return { success: true, affected: 2 } }
+        if (method === 'BatchDeleteKeys') return async (...args) => { window.__productionCalls.push(args); return { success: true, affected: 2, outcomes: args[1].map(key => ({ key, status: 'success' })) } }
         return target[method]
       } })
-      window.__deleteProduction = () => ws.batchDeleteSelected()
+      window.__deleteProduction = () => ws.batchDeleteSelected(ws.selectedKeys)
     }, language)
     await expect(page.locator('.conn-main .environment-badge')).toHaveText('P')
     await expect(page.locator('.conn-main .environment-badge')).toHaveAttribute('title', language === 'zh' ? '连接环境: 生产' : 'Connection environment: Production')
@@ -45,7 +45,7 @@ for (const language of ['zh', 'en']) {
     await dialog.locator('input').fill('DELETE')
     await dialog.locator('.confirmation-accept').click()
     await expect.poll(() => page.evaluate(() => window.__productionCalls.length)).toBe(1)
-    expect(await page.evaluate(() => window.__productionCalls[0])).toEqual(['production', ['order:1', 'order:2']])
+    expect(await page.evaluate(() => window.__productionCalls[0])).toEqual(['production', ['order:1', 'order:2'], 4, ''])
   })
 }
 

@@ -1,16 +1,18 @@
 <template>
   <div class="stream-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <MemberLocation :location="location" />
     <div class="toolbar">
       <span class="count">{{ entries.length }} / {{ totalEntries }} {{ t('settings.unitItem') }}</span>
       <button
         v-if="hasMore"
         class="btn-load-more"
-        :class="{ loading: valueLoading }"
-        :title="t('keyTree.loadMore')"
+        :class="{ loading: valueLoading, 'load-older': location?.status === 'streamPage' }"
+        :title="labels.loadOlder" :aria-label="labels.loadOlder"
         :disabled="valueLoading"
         @click="loadMore"
       >
+        <span v-if="location?.status === 'streamPage'">{{ labels.loadOlder }}</span>
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M4 6.2 8 10.2l4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
                     <path d="M4 9.6 8 13.6l4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -24,6 +26,7 @@
         v-for="entry in windowEntries"
         :key="entry.id"
         class="stream-entry"
+        :class="{ 'value-hit': mark?.index === entry.index }"
         data-vrow
         :data-vkey="entry.id"
         :data-vindex="entry.index"
@@ -37,9 +40,9 @@
         </div>
         <div class="entry-fields">
           <span v-for="(val, key) in entry.fields" :key="key" class="field-pair">
-            <span class="field-key">{{ key }}</span>
+            <span class="field-key" :title="key"><ValueMark v-if="mark?.index === entry.index && mark.field === key && mark.kind === 'stream_field'" :parts="mark" /><template v-else>{{ key }}</template></span>
             <span class="field-sep">:</span>
-            <span class="field-val">{{ val }}</span>
+            <span class="field-val"><ValueMark v-if="mark?.index === entry.index && mark.field === key && mark.kind === 'stream_value'" :parts="mark" /><template v-else>{{ val }}</template></span>
           </span>
         </div>
       </div>
@@ -64,10 +67,14 @@ import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
+import { valueSearchLabels } from '../../i18n/valueSearch.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { mergeStreamEntries } from '../../utils/streamPagination.js'
 import { useVariableVirtualizer } from '../../utils/virtualList.js'
+import { useRowLocation } from './useValueLocation.js'
+import MemberLocation from './MemberLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { isConnectionErrorMessage } from '../../utils/connection.js'
 import { openBrowserExtract, copyExtractLink } from '../../services/browserExtract.js'
 import { getValue } from '../../api/wails.js'
@@ -79,7 +86,8 @@ const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
-const { t } = useI18n()
+const { t, lang } = useI18n()
+const labels = computed(() => valueSearchLabels[lang.value])
 const requestGuard = createRequestGuard(() => ({
   connID: workspaceStore.activeConnID,
   db: workspaceStore.currentDB,
@@ -116,6 +124,9 @@ const streamVirtualizer = useVariableVirtualizer({
   },
 })
 const vTopPad = computed(() => streamVirtualizer.topPad.value)
+const { location, mark } = useRowLocation(props, {
+  items: displayEntries, container: streamWrapRef, reveal: streamVirtualizer.reveal, hasMore,
+})
 const vBottomPad = computed(() => streamVirtualizer.bottomPad.value)
 const windowEntries = computed(() => {
   const list = displayEntries.value
@@ -223,6 +234,7 @@ async function copyEntry(entry) {
 
 <style scoped>
 .stream-editor { display: flex; flex-direction: column; height: 100%; gap: 7px; }
+.btn-load-more.load-older { width: auto; aspect-ratio: auto; gap: 4px; padding: 0 7px; white-space: nowrap; font-size: var(--ui-font-caption); }
 .stream-wrap { flex: 1; overflow-y: auto; position: relative; }
 .v-pad { pointer-events: none; }
 .stream-entry { border-bottom: 1px solid rgba(241, 245, 249, 0.96); padding: 8px 10px; font-size: 12px; }
@@ -284,7 +296,7 @@ async function copyEntry(entry) {
   border: 1px solid rgba(207, 250, 254, 0.96);
   min-width: 0;
 }
-.field-key { color: #0e7490; font-weight: 600; font-size: 11px; }
+.field-key { color: #0e7490; font-weight: 600; font-size: 11px; max-width: 45%; overflow-wrap: anywhere; }
 .field-sep { color: #94a3b8; }
 .field-val {
   color: #1f2937;

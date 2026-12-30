@@ -20,6 +20,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { useWorkspaceStore } from '../../stores/workspace.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
 import ComparisonResults from './ComparisonResults.vue'
 
@@ -27,6 +28,8 @@ const props = defineProps({ original: String, draft: String, title: String })
 const { t } = useI18n()
 const settings = useSettingsStore()
 const open = ref(false)
+const workspace = useWorkspaceStore()
+watch(() => workspace.activeKeyTab?.id, () => { open.value = false })
 const dialog = ref(null)
 const trigger = ref(null)
 const pair = computed(() => [props.original, props.draft].map(value => ({ state: 'ok', type: 'string', rows: [['$', value]] })))

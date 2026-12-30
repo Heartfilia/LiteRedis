@@ -1,5 +1,387 @@
 # 可靠性验收记录
 
+## 2026-12-30 · P2-01 本地操作记录
+
+当前工作区已实现本地操作记录，独立保存于 `~/.literedis/config/operation-history.json`，使用 0600 权限、跨进程锁和 500 条上限。记录包含时间、操作类型、连接与 DB、目标连接与 DB、总数、成功/跳过/失败数量、最终状态和稳定错误码。Key 名、Value、命令文本、连接地址、密码和 SSH 凭据均不写入。读取、搜索、导出、连接测试及 `SELECT` 等会话命令不记录。
+
+### 隔离验证结果
+
+- Go 全量测试通过。新增测试覆盖按连接/DB/结果筛选、清空、敏感字段隔离、500 条上限、部分成功统计及会话命令排除。
+- 前端单测 243 项通过，ESLint、Vite 构建通过。Chrome + Wails mock E2E 238 项通过、5 项未开放的搜索收藏 UI 跳过；设置页专项覆盖记录展示、操作类型筛选和清空确认。
+- Wails 绑定已重新生成，包含 `GetOperationRecords`、`ClearOperationRecords`、`OperationRecord`、`OperationRecordPage` 和 `OperationRecordQuery`。
+
+### 人工验收
+
+待在临时模拟连接中执行编辑、批量操作及失败/取消操作后核对设置页展示。真实 Redis、生产负载和跨平台原生界面仍不在本批验证范围。
+
+## 2026-12-29 · 中栏工具顺序与面板切换
+
+工程批次 `0.9.1-local.panels.20261229.143903`。搜索框下方从左到右为「Value 搜索」「高级筛选」「刷新」。展开任一面板会收起另一个，当前按钮高亮。再点当前按钮回到普通 Key 列表。收起筛选后保留已应用条件、匹配计数和清除入口，未提交的条件不会自动应用。
+
+### 隔离验证结果
+
+- Chrome + Wails 模拟接口全量 238 项通过、5 项跳过。相关专项 35 项通过，覆盖按钮顺序、高亮、双向切换、再次点击收起、筛选计数、250 px 窄栏、英文深色模式、分页和已有草稿。切到高级筛选或再次点击 Value 搜索会取消当前搜索并忽略迟到结果。切到 Value 搜索会停止后续元数据批次，已发出的批次返回后不会覆盖当前列表。
+- 独立 macOS WKWebView 使用本批构建资源和模拟接口，在默认宽度和 250 px 宽度下核对按钮顺序与对齐。两个按钮在浅色主题下展开时底色均为 `rgb(216, 232, 255)`。验证筛选生效后仍可切换、运行中取消、收起后复用原列表；只有主动刷新才新增列表请求。
+- 前端单测 243 项通过。Go 全量 556 项通过、5 项真实 Redis 验收跳过。ESLint、Go vet 和 Vite 构建通过，主 JS 分块仍有超过 500 kB 的提示。macOS 双架构、版本、嵌入资源、签名和解压结果已核验。Windows x64 便携包完成交叉编译、资源及解压核验，未实测 Windows 原生界面。
+
+### 人工验收
+
+用户已确认本批中栏按钮顺序、高亮、面板互斥及再次点击收起的交互正常。Value 搜索整体功能和跨平台验收仍单独记录。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `71cb015df317f1814b8cfe63e352dde9854d14b3d72a5309ab5217408eba66e9` |
+| `build/bin/LiteRedis-macos-universal.zip` | `cea466d45557090b89a52d4ca3273f091b37e3999802ff52d64b55a2bc882c95` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.panels.20261229.143903.zip` | `c7ce5ff30843768ca4bef471fbeb42c0e2d82f41f3754fffddf41e3172456062` |
+
+## 2026-12-29 · P1-03 Stream 消息字段值 JSON 定位
+
+工程批次 `0.9.1-local.streamjson.20261229.135149`。点击 Value 搜索结果后，右侧按消息 ID、字段名和内容核对已加载的 Stream 消息。JSON 对象或数组可点「查看 JSON」只读预览，弹窗只切换当前消息、当前字段内已保留的匹配。JSONPath 从字段值的根节点开始。外层字段名和普通文本只高亮。未加载的历史消息需手动点「加载更多」。
+
+### 隔离验证结果
+
+- 用 `testdata/shared-sessions` 的 `seed` 建立临时 miniredis 服务 A、DB 2 的 `events:stream`，通过 Go 的 `SearchLoadedValues` 与 `GetValue` 获取结果。编辑器每页一条，先返回 `2-0`，以 `2-0` 为游标加载后得到 `1-0`，无重复。7 组搜索各读取 1,072 字节 Redis 搜索回复。前端核对到 18 处 JSON 节点，其余 4 处为外层字段名或普通文本，均未显示 JSON 入口。
+- 独立 macOS WKWebView 加载本批构建资源，用模拟接口回放 Go 返回的分页及搜索数据。验证生产确认和取消、手动加载历史消息、三个字段各自的定位和切换、大整数、原文及模拟剪贴板中的 `$.users[1]["city.name"]`。共 1 次列表请求、1 次搜索、2 次编辑器读取（打开和手动翻页），预览和切换未触发额外读取。
+- 前端单测 243 项通过。Go 全量 556 项通过、5 项真实 Redis 验收跳过（Redis 7、Redis 3、ACL、丢失写响应、Cluster），定向 race 专项 29 项通过。ESLint、Vite 构建、Go vet 通过；Vite 仍提示主 JS 分块超过 500 kB。
+- Chrome + Wails 模拟接口全量 233 项通过、5 项未开放的搜索收藏 UI 跳过。Stream 专项覆盖相同内容在不同消息和同一消息不同字段中的定位、显式翻页及游标、配置失效、字段名、内容变化、普通文本和变高虚拟列表。
+- macOS arm64、x86_64 已核验版本、嵌入资源、兼容 ICNS、签名及 ZIP 解压结果；Windows x64 便携包已交叉编译并核验版本、资源和 ZIP 内容。Windows 原生界面和真实生产负载未验证。
+
+| 查询 | 匹配次数 | 定位结果 |
+| --- | ---: | --- |
+| `上海` | 6 | 三份 JSON 各两处，分别位于 `$.users[0].city`、`$.users[1]["city.name"]` |
+| `city` | 6 | 各自的两个 JSON 属性名 |
+| `city.name` | 3 | 含点号的属性名 |
+| `5807` | 3 | `$.id`，保留原始数字 `9223372036854775807` |
+| `body` | 2 | 仅定位 Stream 字段名 |
+| `payload / copy` | 1 | 仅定位含分隔符的 Stream 字段名 |
+| `plain text` | 1 | 仅定位普通文本 |
+
+### 待人工验收（仅需隔离模拟服务）
+
+运行 `go run ./testdata/shared-sessions`，使用临时配置连接 A、DB 2。加载 `events:*`，查 `上海`，应有 1 个 Key、6 处匹配。打开 `events:stream`，在右侧点「查看 JSON」，核对标题中的消息 ID 和字段名。弹窗内切到第 2 处并复制路径，关闭后从中栏切到第 3、5 处，依次核对 `1-0 / payload / copy` 和 `2-0 / body`。如果每页只加载一条，查看 `1-0` 前应由用户主动加载更早的消息。无需写入。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `c14197c59b6a6447ae6a6376cebc36384701ff2b32e0929548f5edc2ad56b9ad` |
+| `build/bin/LiteRedis-macos-universal.zip` | `4cc375759df4a4364db1898839e26455f3f0b02e887c36c6e5560a189864ca77` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.streamjson.20261229.135149.zip` | `773cdd8b3cdc24f65f4396017f780d4c7602aa0f89c1af87688f91a545c8bde1` |
+
+## 2026-12-29 · P1-03 集合内嵌 JSON 预览与定位
+
+工程批次 `0.9.1-local.members.20261229.114357`。Value 搜索命中已加载并核对的 Hash 字段值、List 元素、Set 或 ZSet 成员时，右侧定位条提供「查看 JSON」。只读弹窗用该成员的完整内容定位，支持树形、原文、复制 JSONPath 和重新定位。弹窗内的匹配切换限于同一成员已保留的片段，中栏同步更新。关闭预览后可用原有编辑入口。此批未扩大搜索范围。
+
+### 隔离验证结果
+
+- 用 `testdata/shared-sessions` 的 `seed` 建立 A、DB 2 的 `members:*` 数据，使用 miniredis 的 Go 搜索及编辑器读取结果核对前端定位。7 组查询每次累计读取 1,255 字节的 Redis 搜索回复。共 35 处匹配核对到 JSON 节点。另 2 处分别落在 Hash 字段名和 ZSet 分数，均未提供 JSON 预览。
+- 独立 macOS WKWebView 加载本批生产构建资源，模拟接口回放上述 Go 返回的数据。验证生产确认和取消、四类成员的两处匹配切换、模拟剪贴板收到 `$.users[1]["city.name"]`、大整数和原文一致。共 1 次列表请求、1 次搜索、4 次打开 Key；预览及切换未额外读取 Redis。
+- 前端单测 241 项通过。Go 全量 556 项通过，5 项真实 Redis 验收跳过（Redis 7、Redis 3、ACL、丢失写响应、Cluster）；相关 race 专项 27 项通过。ESLint、Vite 构建、Go vet 通过，主 JS 分块仍有超过 500 kB 的提示。
+- Chrome + Wails 模拟接口全量 229 项通过，5 项隐藏的搜索收藏 UI 跳过。集合 JSON 专项覆盖四种类型、只读 List 非首页的重复元素、成员内匹配切换、筛选、原文和路径复制、Hash 草稿与冲突及未知结果禁重试。部分转义的测试最初假定树会自动展开；修正为先核对节点折叠状态，再手动展开并确认没有错误高亮或路径，随后全量通过。
+- macOS arm64 和 x86_64 各自核验版本和嵌入资源，兼容 ICNS、签名和解压校验通过。Windows x64 便携包已交叉构建并核对版本、资源和 ZIP 内容。Windows 原生界面及真实生产负载未验证。
+
+| 查询 | Hash | List | Set | ZSet | 定位结果 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `上海` | 2 | 4 | 2 | 2 | 两个嵌套字段值 |
+| `city` | 2 | 4 | 2 | 2 | 两个嵌套字段名 |
+| `city.name` | 1 | 2 | 1 | 1 | `$.users[1]["city.name"]` |
+| `5807` | 1 | 2 | 1 | 1 | `$.id`，保留 `9223372036854775807` |
+| `server` | 1 | 2 | 1 | 1 | `$.server` |
+| `42` | 0 | 0 | 0 | 1 | 分数，仅行定位 |
+| `profile` | 1 | 0 | 0 | 0 | Hash 字段名，仅行定位 |
+
+### 待人工验收（可用模拟服务）
+
+运行 `go run ./testdata/shared-sessions`，使用临时配置连接 A、DB 2，加载 `members:*`，查 `上海`。应显示 4 个 Key、共 10 处。选择 `members:list`，点「查看 JSON」，本成员为 1 / 2。切到第二处复制路径，关闭后从中栏切到第 3 处，应定位到下标 2 的重复元素。查 `profile` 或 `42` 应只定位外层字段名或分数。无需写入。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `cebd0ef6cd91e2dc21c4e68beb3f9b7f31a0e114d1d529797c8088629bac06d6` |
+| `build/bin/LiteRedis-macos-universal.zip` | `01d259cf9fbe5f3dc1e9f0df71b6c321aa73ac2d88d09dfa59deea16b215d6d5` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.members.20261229.114357.zip` | `29ff134a4dd8cd0dbb20bd8db178ec3b30e0b915e627fd2ac83908bc00467f33` |
+
+## 2026-12-29 · P1-03 Value 搜索与 JSON 树联动
+
+工程批次 `0.9.1-local.jsontree.20261229.111655`。从 Value 搜索新打开包含 JSON 对象或数组的 String 时，能核对到一个字段名或标量值的匹配会自动展开祖先、滚动并高亮，定位条显示当前 JSONPath，可点击复制。已有标签保留所选视图；树内筛选和草稿不会被替换。关闭定位后移除临时展开，保留手动展开。重复属性、无效文档、跨节点匹配、部分转义或超出自动展开限制时使用文本核对。集合内嵌 JSON 的节点联动仍待开发。
+
+### 隔离验证结果
+
+- 用 `testdata/shared-sessions` 的 `seed` 在临时 miniredis 建立 A、DB 2 的 `json:profile`。通过 Go 的 `GetValue` 与 `SearchLoadedValues` 获取编辑器原文和每次查询的命中行，送入前端调度、校验及 JSON 定位工具。6 组查询各读取 591 字节 Redis 搜索回复。实测共 8 处匹配，其中 7 处可映射，部分转义 `e0a` 保持文本定位。
+- macOS 独立 WKWebView 加载本批生产资源，由模拟接口回放上述 Go 返回的 JSON。验证生产确认和取消、切换两处「上海」、模拟剪贴板收到 `$.users[1].address["city.name"]`、保留大整数、清空树内筛选恢复高亮、切回文本与原文相同。全程 1 次列表请求、1 次搜索、1 次打开 Key，定位和复制均未触发额外读取。
+
+| 按 Redis 原文搜索 | 字符位置（从 1 开始） | 树内定位 |
+| --- | --- | --- |
+| `上海` | 74、106 | `$.users[0].address.city`、`$.users[1].address["city.name"]` 的值 |
+| `city` | 66、94 | 上述两个字段名 |
+| `city.name` | 94 | `$.users[1].address["city.name"]` 的字段名 |
+| `5807` | 39 | `$.id` 中的 `9223372036854775807` 保留原文 |
+| `\u4e0a\u6d77` | 126 | `$.escaped`，树内高亮解码后的「上海」 |
+| `e0a` | 129 | 仅命中部分转义，文本中高亮 |
+
+### 回归与构建
+
+- 前端单测 238 项通过；Chrome + Wails 模拟接口全量 220 项通过，5 项未开放的搜索收藏 UI 跳过。JSON 定位覆盖嵌套数组、同文多处、特殊字段名、复制路径、英文深色模式、虚拟滚动、横向滚动、树内筛选、视图切换、原文变化及草稿保护。
+- Go 全量 556 项通过，5 项真实 Redis 验收跳过（Redis 7、Redis 3、ACL、丢失写响应、Cluster）；搜索、计量、列表分页与共享会话相关 race 专项 27 项通过。ESLint、Vite 构建和 Go vet 通过，Vite 仍提示主 JS 分块超过 500 kB。
+- macOS arm64 与 x86_64 各自核验版本和嵌入资源，兼容 ICNS、签名和解压校验通过。Windows x64 便携包已交叉构建并核对版本、资源和 ZIP 内容。未实测 Windows 原生界面和真实生产负载。
+
+### 待人工验收（仅需隔离模拟服务）
+
+运行当前源码的 `go run ./testdata/shared-sessions`，在临时测试配置中连接 A、切到 DB 2。加载 `json:*`，先不打开 Key，使用 Value 搜索查 `上海`。单击 `json:profile` 后核对第一条路径，点「下一处」并复制第二条路径。树内输入 `server`，切换匹配时应保留筛选，清空后应恢复当前定位。切回文本核对大整数与转义原文。无需写入。原有 `demo:*` 仍为 7 个 Key。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `6219050ee3ceae4a62c7b0b5c9a4a83e0a2ca6a0d1722b231971caabaee3af66` |
+| `build/bin/LiteRedis-macos-universal.zip` | `dfb18f49eb648e7788db15ac61f71abf2e0d2327893df935e822f24efa4b2ef0` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.jsontree.20261229.111655.zip` | `5e58b89ccc1f281a59e3769776f04cdd94b198f374728b53f571cd339077f7c7` |
+
+## 2026-12-29 · P1-03 同一 Key 多处匹配
+
+工程批次 `0.9.1-local.multi.20261229.110020`。同一 Key 内各字段、值或成员分别按原文、不重叠计数；按 Key 分组，切换「上一处 / 下一处」同步中栏和右侧的当前片段。每个 Key 最多展示前 20 处，片段数组最多 4 KiB（包含位置、校验值和 JSON 转义，不含 Key 名和外层元数据）。达到上限后继续统计次数。打开 Key 和显式查看 List 命中页是独立的编辑器读取。
+
+### 隔离验证结果
+
+- `TestLoadedValuesMultipleLocations` 使用 miniredis 和六类数据加一个二进制 Key，比对多处命中与无命中时的 Redis 请求，两者均为相同的 56 条命令。覆盖字段名及值同时命中、重复元素、相同分数和同一消息多个字段。`TestValueMatchesLiteralUnicodeAndNonOverlap` 对照原字面匹配语义，覆盖 Unicode 大小写、表情、重复前缀、换行和特殊符号。
+- `TestValueMatchesCountAndSizeCaps`：128 KiB 的单字符重复文本共 131,072 处，保留 20 处，片段数组为 2,730 字节。含大量需 JSON 转义字符的 512 字节查询共 128 处，保留 1 处，片段数组为 3,397 字节。
+- 用项目 `testdata/shared-sessions` 的 `seed` 创建隔离模拟服务 A 的 DB 2 数据。7 个 Key 按生产限制分为两批，把 Go 的 JSON 结果送入前端调度与定位工具核对。5 组查询分别读取 13,961 字节，保留的 48 个片段均通过位置核对。下表为实测结果。
+
+| 查询 | 命中 Key 数 | 总次数 | 保留片段数 |
+| --- | ---: | ---: | ---: |
+| `duplicate` | 1 | 2 | 2 |
+| `A/DB2` | 7 | 606 | 26 |
+| `item 599` | 1 | 1 | 1 |
+| `source` | 2 | 2 | 2 |
+| `42`（不限类型） | 2 | 17 | 17 |
+
+### 回归与构建
+
+- 前端单测 234 项通过；Chrome + Wails 模拟接口全量 211 项通过，5 项隐藏的搜索收藏 UI 跳过。搜索和定位专项 35 项通过，覆盖打开前切换片段、两侧同步定位、草稿保留、跨页 List 及迟到回复、中文和英文上限提示。
+- Go 全量 556 项通过，5 项真实 Redis 验收跳过（Redis 7、Redis 3、ACL、丢失写响应、Cluster）；定向 race 检测 27 项通过。Go vet、ESLint、Vite 构建及 Wails 绑定核对通过。Vite 仍提示主 JS 分块超过 500 kB。
+- macOS 独立 WKWebView 加载本批构建资源和模拟接口，验证生产确认、长文本、匹配总数、Hash 两侧切换且无额外请求、退出后清除定位。macOS arm64 和 x86_64 版本、嵌入资源、兼容 ICNS、签名及 ZIP 解压校验通过；Windows x64 便携包完成交叉编译与资源及解压核验。未实测 Windows 原生界面或真实生产负载。
+
+### 待人工验收（可用模拟数据）
+
+运行 `go run ./testdata/shared-sessions`，选择模拟服务 A、DB 2，加载 `demo:*`。查询 `duplicate`，切换第 1、2 处，右侧 List 应在下标 0、2（行号 1、3）间切换。查询 `A/DB2`，List 应标明命中 600 处、只展示前 20 处。保留未保存草稿后切换片段，输入应保留。无需连接真实 Redis 或执行写入。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `0e43ebe48d4e24b1ade445768cfba2e98e93a8cd570007c0fa6252595bae5cba` |
+| `build/bin/LiteRedis-macos-universal.zip` | `131964f202c046fa7d136a51a814ec1447a47e6ac9eaff1ac1b2bbf2b5cee810` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.multi.20261229.110020.zip` | `c0ed5c6cef2b321d2cc66a7c2df658be44f6434441274489aae180710a5fbc8a` |
+
+## 2026-12-29 · P1-03 Value 搜索结果定位
+
+工程批次 `0.9.1-local.locate.20261229.102632`。单击搜索结果，右侧核对当前内容并滚动、高亮首处匹配。可重新定位或关闭高亮。新打开的长 List 直接读取命中页，非首页只读；已有标签保留原页。当前内容无法核对、有草稿、成员筛选遮住目标或处于 JSON 树视图时显示提示和搜索时的片段。
+
+### 隔离验证结果
+
+- 前端单测 232 项通过。Chrome + Wails mock 全量 206 项通过，5 项未开放的搜索收藏 UI 跳过。包含 16 项原有搜索测试和 14 项新增定位测试，覆盖六种类型、长文本、中文和表情、换行、重复列表项、同分成员、滚动定位、已有草稿及筛选、JSON 树切换和返回列表。
+- Go 全量 553 项通过，5 项真实 Redis 验收跳过；搜索、计量、列表缓存和共享会话相关 race 专项 24 项通过。`TestLoadedValuesListJumpReadsOneFreshPage` 使用本机 miniredis 检查两次目标页读取，实际 LRANGE 范围分别为 180–199 和 580–599。首次读取绕过之前的顺序分页缓存，能看到下标 199 的更新；越界请求被拒绝。Go vet、ESLint、Vite 构建和 Wails 绑定核对通过。Vite 仍提示主 JS 分块超过 500 kB。
+- 独立 macOS WKWebView 加载本批构建资源并模拟接口，验证生产确认和取消、累计读取量、含 CRLF 和表情的长 String 滚动高亮且不抢焦点、Hash 值的定位、返回后清除高亮且无额外 SCAN。macOS 两个架构分别验证版本和嵌入资源，兼容 ICNS、签名和解压校验通过。Windows x64 便携包完成交叉构建、资源及解压校验，未验证 Windows 原生界面或真实生产负载。
+- 只定位每个 Key 首处命中；除 List 外的集合只在右侧当前已加载的行中定位。核对依据为编辑器当前内容，不自动刷新已有标签。校验值仅在展示时辅助核对行和片段，不用于写入。JSON 树节点联动仍待开发。打开 Key 和显式翻页属于编辑器读取，不计入搜索预算。
+
+### 待人工验收（可与上一批一起验证）
+
+使用 `go run ./testdata/shared-sessions` 的模拟服务 A、DB 2，加载 `demo:*`。在尚未打开 `demo:list`、每页 20 项时查 `item 599`，单击应看到下标 599、第 600 行及高亮。点「从头查看」，再点同一命中项，原页保留，点「查看命中页」可跳转。查 `source` 可核对 Hash 与 Stream 字段名，限定 ZSet 查 `42` 可核对分数。在临时测试连接中保留一个未保存的 String 草稿，查 `A/DB2` 并点击该 Key，草稿应保留且仅展示搜索片段。无需写入。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `15849c1f7cac55a0098dd4aea95f2d923a88e5f5f9060875bdfffad72d196eeb` |
+| `build/bin/LiteRedis-macos-universal.zip` | `f63bd689417707ff45cb727e637f6e8d7832b2e641b69c406ed8806e7c27f245` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.locate.20261229.102632.zip` | `6344897edf16718d2826bafba03fbf3d1b30cb507524ebf7164fb2deaed49b72` |
+
+## 2026-12-29 · P1-03 Value 搜索性能保护
+
+工程批次 `0.9.1-local.budget.20261229.094859`。以下限制替代首批的统一上限。只读搜索的范围仍为已加载且通过筛选的 Key，不自动读取后续页。生产连接每次搜索需确认连接名称、DB、范围和预算。
+
+| 环境 | Key 数上限 | 每批最多 | 初始等待 | 单 Key 内容 | 单次累计读取 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 开发 | 1,000 | 16 | 80 ms | 128 KiB | 32 MiB |
+| 测试、未指定 | 500 | 10 | 150 ms | 128 KiB | 16 MiB |
+| 生产 | 100 | 5 | 300 ms | 64 KiB | 5 MiB |
+
+### 隔离验证结果
+
+- `go test -count=1 -v -run '^TestValueSearchProductionBudget$' .`：子进程用独立临时配置和本机 miniredis，保存标记生产的只读连接。100 个 String 各 64 KiB，查询均不匹配。第 15 批后累计 4,923,405 字节；第 16 批在 5,242,880 字节处中断，保留 75 个未命中，25 个未完成。确认缺失、环境不符、数量超限、批次重复或错序均在访问 Redis 前被拒绝。模拟慢回复后批间等待从 300 ms 增到 600 ms，下一批恢复为 300 ms。中途断开搜索连接后，主浏览连接仍可用。
+- `TestSearchMeter*`：双节点模拟 Cluster 合计读到 40,000 字节的测试额度即停止；并发短读返还额度、刚好读完、未命中、二进制、集合、超时、断线及手动取消均有覆盖。Go 全量 552 项通过，5 项真实 Redis 验收跳过（Redis 7、Redis 3、ACL、丢失写响应、Cluster）；搜索、比较、独立连接及共享会话相关 race 专项 20 项通过。`go vet ./...` 通过。
+- 前端单测 225 项通过。Chrome + Wails mock 192 项通过，5 项未开放的搜索收藏 UI 跳过；其中 Value 搜索专项 16 项通过。覆盖生产重复确认、取消零搜索请求、配置切换、过滤后数量、读取量显示、慢响应提示、预算与异常停止、旧批次结果保留。ESLint、Vite 构建和 Wails 模型核对通过；主 JS 分块仍有超过 500 kB 的提示。
+- 独立 macOS WKWebView 使用生产构建资源及模拟接口，验证确认框、取消后零搜索请求、再次确认、读取量、中文高亮、位置、跳过原因、预览和返回列表无额外 SCAN。macOS arm64 / x86_64 各自核验版本和嵌入资源，兼容 ICNS、签名和 ZIP 解压校验通过；Windows x64 便携包已交叉编译并核验版本、资源及 ZIP 内容。Windows 原生界面和真实生产负载未验证。
+- 统计口径：累计搜索连接在 TLS/SSH 解封装后读到的 Redis 协议回复，含连接初始化、元数据和协议开销。手动停止显示最近一次已回报的统计。预算不能约束服务端已发出的在途数据、已执行的命令或客户端峰值内存。集合内存估算可能偏小，搜索结果不保证同一时刻的快照。
+
+### 待人工验收（可选用模拟服务，无需真实 Redis）
+
+使用 `go run ./testdata/shared-sessions` 的模拟服务 A，临时连接标记为生产、只读，选择 DB 2，加载 `demo:*`。查 `A/DB2`，取消应保留输入；再次提交应重新确认 7 个 Key、5 MiB 和 64 KiB。确认后应分两批完成，命中 7 个并显示累计读取量；返回列表后原分页和右侧草稿保留。仅用模拟配置即可复核，勿改真实连接的环境标签。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `4b2ab3fea494c8ce9200ea73bda645febf15eaa721c7695f31e0168d6584a92a` |
+| `build/bin/LiteRedis-macos-universal.zip` | `22d864e7fa75fe6a7052b4c9a978273cc82cc8b8ff0a2e1b28a39d8b2bdea4f7` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.budget.20261229.094859.zip` | `45540c287eb9e7bb8b243c5805e7430bd7e302aa7e58fbe5530464b916610bf7` |
+
+## 2026-12-28 · P1-03 Value 内容搜索（已加载范围）
+
+工程批次 `0.9.1-local.value.20261228.174930`。退出多选后，在中栏搜索框下点击「Value 搜索」。仅在提交后分批读取当前已加载并通过已应用筛选的 Key，合并分组去重。可按字面前缀、类型及大小写筛选。每个 Key 显示首处匹配及短片段；未命中和未能检查的 Key 分开统计。返回列表保留原分页和滚动位置。停止搜索保留已完成批次，切换连接、DB 或范围后旧结果失效。
+
+- 前端单测 220 项通过。Chrome + Wails mock 全量首轮 185 项通过、5 项跳过、1 项命令模板测试超时。记录显示模板名进入了命令台；修复命令台延迟聚焦并增加回归用例后重跑，全量 187 项通过，5 项未开放的搜索收藏 UI 跳过。包含 11 项 Value 搜索用例，覆盖显式提交、跳过原因、安全高亮、草稿、取消、分页、合并去重、滚动位置、切库和配置变化等。
+- Go 全量 542 项通过，5 项真实 Redis 验收跳过；搜索、比较、分页读取和共享会话相关 race 专项 16 项通过。验证六种类型、UTF-8 位置、字面匹配、600 行 List 的下标 599、超限、只读、权限和取消。ESLint、Vite 构建、Go vet、Wails 绑定核对通过。Vite 仍提示主 JS 分块超过 500 kB。
+- 隔离 macOS WKWebView 加载本批生产资源，使用模拟接口验证中文高亮、字段位置、跳过原因、单击预览和返回，未额外触发 SCAN。已核验 macOS 双架构、版本、嵌入资源、签名及解压结果；Windows x64 便携包完成交叉构建和解压核验，未验证 Windows 原生界面。未使用真实 Redis。
+- 人工复核：如使用 `testdata/shared-sessions` 模拟服务 A 的 DB 2，加载 `demo:*` 后查 `A/DB2`，查看多种类型的命中；限定 List 查 `item 599`，应显示下标 599。单击预览、双击固定并确认已有草稿保留。较多 Key 时可停止并在返回列表后核对原有分页。无需写入。
+- 范围：单次最多 1,000 个 Key，每批最多 16 个，查询最多 512 字节。每个 Key 内容检查上限 128 KiB / 1,000 项，集合需能查询 `MEMORY USAGE`，估算超过 256 KiB 跳过。采样无法保证单次集合回复大小；结果并非一致性快照。跨未加载页的搜索尚未实现。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `103b653840dfe226b8dc0ec0ecb0142aca4c3150bd66f30f862260114a4b8a4f` |
+| `build/bin/LiteRedis-macos-universal.zip` | `6dccf6096843c2d3ba7a8da572fce2474679c7e40d01373480a49b34eac78306` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.value.20261228.174930.zip` | `ede0748e0be25bc7ac8facd101d9e7a3687256cf5e2912dddfc982eea598af5e` |
+
+## 2026-12-28 · Esc 退出多选后清除按钮蓝框
+
+工程批次 `0.9.1-local.focus.20261228.170555`。原先按 Esc 退出后按钮已是 `aria-pressed=false`，但主动聚焦触发了 `:focus-visible` 蓝框。现在仅当多选按钮自身持有焦点时让它失焦。焦点原在 Key 列表时仍保留在列表，之后使用 Tab 导航到多选按钮仍可看到焦点提示。
+
+- 修改前复现 3 个焦点问题场景，修改后均通过。Chrome + Wails mock 专项 47 项通过，覆盖多选、批量操作、改前缀、标签与冒烟测试。独立 macOS WKWebView 加载本批生产资源，模拟按键验证空选区、勾选后退出、菜单优先级、无按钮描边、列表焦点保留和 TTL 预览保护，未触发写入。
+- 前端单测 215 项通过；Go 全量 536 项通过、5 项真实 Redis 验收跳过。ESLint、Vite 构建、Go vet 通过。macOS 双架构、资源、版本、签名及解压包已核验。Windows x64 便携包完成交叉构建和解压校验，未实测 Windows 原生界面。
+- 人工复核：点击多选后直接按 Esc，或勾选 Key 后按 Esc，操作条和按钮蓝框应同时消失。使用 Tab 重新导航到按钮，仍应显示键盘焦点提示。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `5f80fda6d17c9b50409f90247ae67bf98786697c273c535eee26dfc1490c8214` |
+| `build/bin/LiteRedis-macos-universal.zip` | `5313d1fcb4f26aefcbc022e6e26cc528d015ed69f8e9934e403d3aa53ebcc5d0` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.focus.20261228.170555.zip` | `6c74a561d7bad04db30ee7b9bf7ab14ff012a8f4c13c96005d299945599498fa` |
+
+## 2026-12-28 · Esc 退出多选
+
+工程批次 `0.9.1-local.esc.20261228.164812`。在 Key 列表中按一次 Esc，收起多选操作条、清空勾选和范围起点，焦点回到多选按钮。「⋯」菜单打开时第一次 Esc 只收起菜单，松开后再按一次退出多选。批量操作窗口沿用窗口内按钮关闭的规则。
+
+- 已用 3 个场景复现旧版无法按 Esc 退出，修复后全部通过。覆盖空选区、勾选后退出、再次开启、菜单优先级、长按、搜索输入、命令面板及批量 TTL 窗口。隔离 macOS WKWebView 加载本批前端资源并模拟按键，验证退出、焦点、菜单优先级、重复按键和 TTL 预览保护，未触发写入。
+- 前端单测 215 项通过；Chrome + Wails mock 全量 175 项通过、5 项未开放收藏 UI 跳过；Go 全量 536 项通过、5 项真实 Redis 验收跳过。ESLint、Vite 构建、Go vet 通过。已核验 macOS 双架构、资源、版本与解压后签名；Windows x64 便携包完成交叉编译与解压校验，未实测 Windows 原生键盘交互。
+- 人工复核：多选几个 Key，按 Esc 后重新开启多选，应显示已选 0 个。再打开「⋯」按一次 Esc，勾选应保留，再按一次才退出多选。全程无需执行写入。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `e114beb3a140ec103a7e6c21ef97d93df432263ab4848c929ce93d8f114c517d` |
+| `build/bin/LiteRedis-macos-universal.zip` | `9968deda6f5d2a2291db502fbdae3c51d0a32d118db81dc3f9a83bb95cc6eb86` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.esc.20261228.164812.zip` | `83add95b934b31103bfb960e7cd45873618c9043615ff94cf3694fa8c7ef0dfe` |
+
+## 2026-12-28 · 恢复「⋯」一级快捷菜单
+
+工程批次 `0.9.1-local.more.20261228.163316`。用户确认其他窗口交互正常。「⋯」恢复紧凑列表和原来的上弹效果，去掉标题与关闭按钮。点击外部或按 Esc 收起并保留选区；底部「取消」仍退出多选。复制目标、改前缀、删除、TTL 窗口继续保留关闭按钮、动效和外部点击保护。
+
+- 先用新增用例复现一级菜单有标题与关闭按钮，修复后 Chrome + Wails mock 专项 44 项通过（批量操作、改前缀、增量功能与冒烟）。验证点击外部、Esc、焦点恢复、保留 3 个选中 Key 以及复制目标窗口不会误关。前端单测 215 项通过；Go 全量 536 项通过、5 项真实 Redis 测试跳过。ESLint、Vite 和 Go vet 通过。
+- 已核验 macOS 双架构、应用身份、内嵌资源、应用及解压包签名。Windows x64 便携包完成交叉编译、资源与解压校验。未操作真实 Redis，未实测本批原生桌面交互。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `fed51bcf674e34d08b173d5dddd962a9b337073f710cf3c10685575dadf2dcb1` |
+| `build/bin/LiteRedis-macos-universal.zip` | `99c3e4025d3d3ae3d6af20b450b4bd1d61a0b5ec31e71ad63fd96ccfe9d731be` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.more.20261228.163316.zip` | `9603e2eb6cdfaefda6b3ebb399bd9cbe3e7c2c1e0689f17308a06470a9a38b11` |
+
+## 2026-12-28 · 指定时间输入和多选窗口交互
+
+工程批次 `0.9.1-local.dialog.20261228.155900`。用户确认前一批删除和 TTL 核心流程正常。本批仅调整交互：单个和批量 TTL 使用独立的日期、时、分、秒控件。多选的删除、TTL、改前缀、更多和复制目标面板使用窗口内的按钮关闭。外部点击、Esc 保留输入、预览和报告；生产确认仍可按 Esc 取消。面板打开 180 ms，关闭 120 ms，跟随系统减少动态效果设置。
+
+- 临时配置和模拟服务：前端单测 215 项通过，Chrome + Wails mock 全量 172 项通过、未开放收藏 UI 5 项跳过。覆盖连续输入六位数字、无效秒数、编辑后预览、保留异常筛选和报告、外部点击、Esc、焦点恢复、进出动效、退出过程禁用面板。Go 全量 536 项通过，真实 Redis 验收 5 项跳过。ESLint、Vite 构建、Go vet 通过。
+- 独立 macOS WKWebView 使用非持久化数据和模拟接口加载本批前端生产资源。脚本输入 `2035-03-15 18:24:53`，核对焦点、外部点击、Esc、预览和退出过渡，写入次数为 0。系统日历实际弹出和收起、桌面端动画手感待人工复核。已验证 macOS 双架构、版本、资源和解压后签名；Windows x64 便携包仅交叉构建和解压校验，未更新安装包。
+- 人工复核不需要执行写入：打开「设置 TTL → 指定时间」，选日期后点时、分、秒，确认日历收起，时间输入不再弹出日历。打开「删除」或「改前缀」，试点外部并按 Esc，核对预览或输入保留，再用 × 关闭并观察开关动效。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `f8f839c11f9d96464ad5615f641fc48840a2bb343fa82c232ffc40df1fbc7f9d` |
+| `build/bin/LiteRedis-macos-universal.zip` | `fc0dac82fb314dbec41c94b5efc14fc78d3f737015c9e3284e7423d8883f948e` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.dialog.20261228.155900.zip` | `265a9f10e19fede3666c4a748f9c16b19692bb28cdfc169b016fc8288bb99a7e` |
+
+## 2026-12-28 · 批量删除与 TTL 预览和逐项结果
+
+工程批次 `0.9.1-local.batch.20261228.142617`，仅使用临时配置、模拟服务和隔离数据。用户已确认上一批改前缀执行报告正常。本批删除与 TTL 待原生桌面人工验收。
+
+- 前端单测 215 项通过；Chrome + Wails mock 全量 169 项通过，5 项未开放收藏 UI 跳过。删除与 TTL 新增 8 项浏览器专项。覆盖取消零写入、失效与永久跳过、生产输入确认、部分成功后列表刷新、重查失败清单、停止和未知写入保护。205 项 TTL 停止场景成功 200 项、未执行 5 项；丢失删除回执场景结果未知 200 项、未执行 5 项。单测另验证部分成功的标签与草稿、指定时间在生产确认期间到期，以及跨批剩余 9 秒、4 秒、到期停止。
+- Go 全量 536 项通过，真实 Redis 7、Redis 3、ACL、丢失写响应和 Cluster 共 5 项跳过；批量、前缀与共享会话等 race 专项 27 项通过。ESLint、Vite 构建、Go vet 通过；已重新生成并核对 Wails 绑定。macOS 双架构、应用身份、版本、兼容 ICNS、嵌入资源和解压后签名已核验；Windows x64 仅交叉构建和便携 ZIP 校验，未更新安装包。未验证原生 WebView 交互。
+- 人工验收：用可丢弃的测试 Key，先试「多选 → 设置 TTL → 检查并预览」，查看当前 TTL；改为永久并复查时已永久项应跳过。保留右侧未保存草稿，检查确认后草稿仍在。再试「多选 → 删除 → 检查并预览」，先取消核对零写入，再确认删除；执行后仅关闭成功删除的标签。预览不加锁，同名 Key 被重建时操作会作用于重建后的 Key。停止不会回滚已完成的操作。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `9662b3a085f9f86d94d0dfca1b921ec2e21996624f16248e1b078f4387517a96` |
+| `build/bin/LiteRedis-macos-universal.zip` | `89301238c8f2c08b5c7ff9db4c297d5e5362566f6e16ee390e0f9cb27c6bc812` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.batch.20261228.142617.zip` | `1801f0706b48f590bff046e64c574939564aecc9db5c13cfa73bf7973bb98ec8` |
+
+## 2026-12-25 · 改前缀逐项结果与停止后续批次
+
+工程批次 `0.9.1-local.outcomes.20261225.142628`。原弹窗执行后显示原 Key、目标 Key、状态和原因。预检排除项计入跳过，已提交但没有可靠回执的项计入结果未知，尚未提交的项计入未执行。每批最多 200 项，停止后保留已完成的改动。可在关闭前复制失败清单，报告不落盘。
+
+- 模拟验收：选择 `old:a`、`old:b`，预先创建 `new:b`，将 `old:` 改成 `new:`。执行后应显示成功 1、跳过 1，原有的 `new:b` 保留；跳过项的标签与草稿应保留。另可在预览后用第二个模拟客户端删除其中一个源 Key，执行后应看到对应的失败行。重新检查失败项时不写入，只有另行确认才执行。结果未知时不提供直接重试。
+- 前端单测 210 项通过，Chrome + Wails mock 专项 27 项通过（改前缀 12、分页 8、标签 7）。205 项停止场景中只提交第一批，报告显示 200 项成功、5 项未执行。Go 全量 528 项通过，5 项真实 Redis 验收跳过；前缀及共享会话 race 专项 13 项通过。ESLint、生产构建、Go vet 通过。已核对 Wails 结果模型。macOS 双架构、应用与解压包签名及嵌入资源已核验，Windows 便携版仅交叉构建及资源核验，原生 WebView 交互待实测。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `c8e523be738144ea3eb230094f240b109a70208410d80442b3142c6ea08128e8` |
+| `build/bin/LiteRedis-macos-universal.zip` | `5640113fa72b9fe396c0a6a13aa892bef888b968940a737730ecfe33b838c476` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.outcomes.20261225.142628.zip` | `4f45c5dcbd7fbf147dab15e9e42b2d59867bdee8da22212ab31ad6a52c882104` |
+
+## 2026-12-25 · 批量改前缀「检查并预览」
+
+工程批次 `0.9.1-local.preflight.20261225.110444`。原版弹窗只有本地名称示例和「确认修改」。新版通过「多选 → ⋯ → 改前缀」进入，右下角的「检查并预览」在输入有效时启用。检查用单 Key `EXISTS` 分批读取，每批最多 200 项，单次最多 5,000 项且原名和目标名称合计不超过 8 MiB。预览不读取 Value、不改名。
+
+- 人工验收：在模拟服务中选择 `old:a`、`old:b`，预先准备 `new:b`，将 `old:` 替换为 `new:`。检查后应显示 1 项可执行、1 项目标已存在；勾选「仅显示异常项」只显示 `old:b`。取消后两项原名和原选区应保留。修改前缀后需重新检查；只有点击「执行 1 项」并通过相关保护检查后才会改名。已有目标不会被覆盖。
+- 前端单测 205 项通过；Chrome + Wails mock 专项 43 项通过，含 10 项批量改前缀交互。Go 全量 525 项通过、5 项真实 Redis 验收跳过，前缀与共享会话 race 专项 10 项通过；ESLint、生产构建、Go vet 通过。模拟服务覆盖只读检查、目标在预览后出现、配置变化、超限与后续批次读取失败。跨槽判断使用本地测试，未连接真实 Cluster。
+- macOS 双架构、签名、解压签名、版本和内嵌资源、Windows 便携版交叉编译及内嵌资源校验通过。原生 WebView 交互仍待人工验收。执行后仍显示汇总，未增加逐项执行报告。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `287487dc07708d7e180670be14cfc2c92a306662f556807567e62d53cf9645f6` |
+| `build/bin/LiteRedis-macos-universal.zip` | `d507eda8db23faad33fa1f4b86b25ec9bcdbc779b57fe0f25c3d5fe9468a6e7b` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.preflight.20261225.110444.zip` | `868bfe8cd25d31ab29045dd5974bb483cb79c1407713fcb1af390f41c169baee` |
+
+## 2026-12-25 · 刷新 Key 列表与改前缀部分失败
+
+工程批次 `0.9.1-local.refresh.20261225.103604`。在模拟环境中先复现两个问题：加载第二页后没有刷新入口；前缀修改返回 `success: false, affected: 1` 时仍显示原名。修复后，同一组用例均通过。
+
+- 中栏「高级筛选」左侧刷新按钮按当前搜索重新获取第一页，重置列表滚动位置和批量选区，保留右侧标签与草稿。合并模式逐组刷新；精确查询只重新读取 Key 信息。筛选展开时采用面板内的有效条件，按内存或元素数筛选、排序时仅补充当页元数据。
+- 批量改前缀有已确认的修改时，即便整批失败也会重新读取列表，保留失败提示。用 `user:a` 和 `user:b` 测试，仅第一条改成 `client:a` 时，无筛选列表应显示 `client:a` 和 `user:b`；搜索 `user:*` 时只显示仍匹配的 `user:b`。刷新不会重试写入或解除结果未知的拦截。
+- 前端单测 204 项通过。Chrome + Wails mock 全量 156 项通过、5 项未开放搜索收藏界面用例跳过，包含分页、筛选和批量改前缀专项。Go 全量 520 项通过、5 项真实 Redis 验收跳过，ESLint、Vite 构建和 Go vet 通过。已校验 macOS 双架构、应用和 ZIP 解压后签名、版本及内嵌资源；Windows 便携版已交叉编译并核对资源，未原生运行。原生 WebView 操作待人工验收。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `50f3ac28aa0db314d864f860d901b073e3cfd7d83da8f75b8ca54e6d179ae95b` |
+| `build/bin/LiteRedis-macos-universal.zip` | `c8fd49c2067fe0fca5f1d48f870efd3b3f7a7defe1b2b06ab863e1e45efa54f3` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.refresh.20261225.103604.zip` | `a44a2cc34ce8c6e6e7ee9abb48b7071773cfb654f109c9fcd14297bc03e1cec7` |
+
+## 2026-12-25 · 修复多选「改前缀」无法输入
+
+工程批次 `0.9.1-local.prefix.20261225.094501`。先用 `order:1` 和 `user:2` 复现原问题：菜单消失后直接显示「前缀不能为空」。修复后点击「多选 → ⋯ → 改前缀」打开独立弹窗，焦点在新前缀。没有公共前缀时默认添加，有公共前缀时建议替换；原前缀可以手动修改。预览展示匹配数和最多 5 个名称示例，执行时通过 `RENAMENX` 跳过已有目标。按 Esc 取消应保留原选区，不写入。替换 `user:` 为 `customer:` 时，匹配项应变为 `customer:2`，`order:1` 不变。
+
+- 前端单测 199 项通过，Chrome + Wails mock 专项 31 项通过（含 6 项前缀操作测试）；Go 全量 520 项通过，5 项真实 Redis 验收跳过。前缀及双进程 race 专项 5 项通过，ESLint、Vite 构建、Go vet 通过。Wails 绑定已刷新。隔离双进程与模拟服务验证了添加、替换、跳过已有目标、TTL 保留、切库和其他窗口修改只读配置时禁止提交。
+- macOS 双架构、应用及 ZIP 解压签名和嵌入资源已校验，Windows 便携版仅交叉编译并核对嵌入资源。本机缺少 NSIS，未更新 Windows 安装包。尚未进行原生 WebView 交互验收。
+
+| 工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `0ae9e1e8ec278f8ac56df0ca661b65aa65f32092dbbf27cc6c3db0320f607eaa` |
+| `build/bin/LiteRedis-macos-universal.zip` | `e1040e74a32a8674a7f2b0f7ecca4d53266d4a1f33ea96defd1013cb2eb6494a` |
+| `build/bin/LiteRedis-windows-x64-portable-0.9.1-local.prefix.20261225.094501.zip` | `3c64ccc9668692d5132ca8a30f3f2b7d5ebcef63645533a23d6318a65927edfc` |
+
+## 2026-12-23 · P1-02 多 Key 标签工作区
+
+工程批次 `0.9.1-local.tabs.20261223.144925`。同一连接和 DB 下单击预览，双击、Cmd/Ctrl+单击或编辑后固定；最多同时打开 10 个 Key。拖动排序、中键关闭、右键批量关闭、Cmd/Ctrl+W 与原生关闭事件使用相同的草稿保护。切换连接后按需重读，切库成功清空旧标签。人工步骤见 `testdata/shared-sessions/README.md`。
+
+- 初次专项暴露最近访问列表在两次点击之间挤动树行，以及未知写入提示覆盖标签。已延迟最近访问区布局更新，将提示移入右栏正常布局。覆盖两个独立草稿、虚拟 List 滚动与 ZSet 输入、Hash 弹窗与添加行分别确认、慢响应、同名 Key、只读、写入中与结果未知、主题语言和拖放。
+- 前端单测 197 项通过；Chrome + Wails mock 全量 146 项通过、5 项未开放搜索收藏 UI 跳过。补充 Hash 弹窗用例并细化确认范围和部分改名处理后，相关专项 60 项通过（含 7 项标签用例，与全量有重叠）。ESLint、Vite 生产构建、Go vet 通过；Vite 有主包超过 500 kB 的提示。隔离 Go 全量含临时 DMG 519 通过，真实 Redis 7/3、ACL、丢失写响应和 Cluster 共 5 项跳过。
+- macOS 两个架构和 Windows EXE 均逐一核对版本和内嵌前端资源，macOS 应用及解压包深度严格签名校验通过，使用兼容 ICNS。Windows 安装包解出的 EXE 与便携版一致，ZIP 内 7 项摘要通过。原生 WebView 的中键、拖动与快捷键仍需实机复核；Windows 仅交叉构建，未进行原生双开测试。
+
+| 本批工程测试入口 | SHA-256 |
+| --- | --- |
+| `build/bin/LiteRedis.app/Contents/MacOS/LiteRedis` | `4d4fea41ada8bc48884273d48cf2c9124c1cae9eff7c1d4d2a814cadf14a67ab` |
+| `build/bin/LiteRedis-macos-universal.zip` | `5850b6d7ee66fffbd6614f17e68783693d5478e7bd7ec22a907c28e344cfa31b` |
+| `build/bin/LiteRedis-windows-x64-0.9.1-local.tabs.20261223.144925.zip` | `a8eff724b3e3f625e994107b0379278c991f64c0e28239da21b21745c05468e8` |
+
+## 2026-12-23 · 固定使用用户主目录
+
+工程批次 `0.9.1-local.home.20261223.114448`。配置、SSH 主机指纹、API 令牌及窗口状态只使用 `~/.literedis/config/`，日志和更新缓存分别在 `logs/` 和 `updates/`。不再检查旧配置目录、读写 `.migrated-v1` 或扫描系统临时目录清理历史下载。旧目录中独有的配置需要用户自行转移。本节取代下方旧版的首次迁移流程。
+
+- 使用隔离目录复现并修复三项行为：空主目录自动引入旧数据、异常标记妨碍已有配置读取、清理更新时删除目录外的历史下载。新目录内损坏文件与中断保存备份仍阻止覆盖。两个独立子进程验证共享配置、API 令牌、日志和独立 DB。
+- Go 全量 519 通过、5 项真实 Redis 验收跳过。首次 race 构建与前端资源更新重叠，前端构建完成后重跑相关 race 31 项通过。Go vet、更新说明 12 项单测、Playwright 双窗口及更新说明 12 项、前端生产构建通过。Windows 与 Linux 配置测试程序已交叉编译，未原生执行。
+
+## 2026-12-23 · 连接调试日志保留与大小限制
+
+工程批次 `0.9.1-local.logs.20261223.094704`。应用启动时和运行期间每小时检查 `~/.literedis/logs/connection-debug.log` 及 `.old`，按记录时间清理超过 72 小时的数据。多行堆栈随所属记录一起处理。写入前计算大小，每份最多 5 MiB，只保留一份轮转备份。日志使用独立短锁，轮转失败时跳过本次写入。
+
+- 隔离日志复现旧逻辑的两种越界：测试上限为 300 字节，普通追加达到 387 字节，模拟轮转失败后达到 356 字节。修复后两项通过。另覆盖超长中文、跨时区时间戳、72 小时边界、虚拟时钟下空闲清理与停止、历史大文件及两个独立进程共写 80 条记录。
+- Go 全量 519 通过、5 项真实 Redis 验收跳过；相关 race 专项 11 项连续 3 轮通过，Go vet、前端更新说明 12 项单测、生产构建通过。macOS 通用包和解压签名通过，Windows 安装包内程序与便携版相同，Windows/Linux 未做原生运行验证。仅使用临时目录与模拟数据。
+
 ## 2026-12-22 · 首次启动迁移配置
 
 工程批次 `0.9.0-local.migration.20261222.163602`。使用临时 HOME、USERPROFILE 和系统配置目录。`~/.literedis/config/` 存储 `connections.json`、`window.json`、`ssh_known_hosts.json` 和 `api_token`，`~/.literedis/logs/` 存储当前和轮转日志。运行时锁重新建立，SSH 私钥保持原路径。旧文件保留，成功写入 `config/.migrated-v1` 后不再从旧目录导入。

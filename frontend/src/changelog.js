@@ -118,11 +118,69 @@ const RELEASE_091_NOTES = {
 
 // 新变化仅进入待发布预览；发布版本号确认后再建立独立精确条目。
 export const PENDING_RELEASE_NOTES = {
-  zh: '## 待发布更新\n暂无新的待发布内容。',
-  en: '## Pending changes\nNo pending changes yet.',
+  zh: `## 待发布更新
+ * 新增本地操作记录，可按连接、DB、日期、操作类型和结果筛选，区分部分成功、停止、失败和结果未知，并支持清空。只保存必要元数据，不保存 Key 名、Value、命令文本、连接地址或凭据。
+* 中栏「Value 搜索」和「高级筛选」一次只展开一个，当前面板按钮高亮，再点一次即可收起。已应用的筛选条件会保留。
+* Value 搜索支持查看 Stream 消息字段值中的 JSON。弹窗显示消息 ID 和字段名，可切换本字段内的匹配并复制 JSONPath。更早的消息按需手动加载。
+* Value 搜索命中 Hash 字段值、List 元素、Set 或 ZSet 成员中的 JSON 时，点「查看 JSON」可只读预览树和原文、切换本成员内的匹配并复制 JSONPath。预览使用已加载的数据。
+* 从 Value 搜索新打开 JSON 对象或数组时，可自动展开并高亮匹配字段或值，支持切换匹配、重新定位和复制 JSONPath。已有标签保留当前视图、树内筛选和草稿。无法准确映射的匹配可在文本中查看。
+* Value 搜索分别显示命中 Key 数和匹配总次数。中栏和右侧可用「上一处」「下一处」切换同一 Key 的匹配，每个 Key 最多保留前 20 处，片段受大小限制。切换片段无需重新读取 Redis。
+* 点击 Value 搜索结果，右侧会定位并高亮能核对的当前匹配。新打开的长 List 可直接只读预览命中页。已有草稿、成员筛选和分页会保留；无法定位时显示搜索时的片段。
+* Value 搜索按连接环境限制 Key 数量和累计读取量，生产环境每次搜索前均需确认。响应变慢时自动延长批次间隔，预算用尽、超时或断线时停止，保留已完成的结果并显示未完成数量。
+* 修复编辑命令模板时，命令台偶尔抢走输入焦点的问题。
+* 在中栏点击「Value 搜索」，按文本查找已加载 Key 的服务端内容。支持按前缀、类型和大小写筛选，可停止搜索并查看跳过原因。
+* 多选时按 Esc 可退出多选并清空勾选，按钮不再残留蓝色焦点框。若「⋯」菜单已展开，第一次 Esc 仅收起菜单，再按一次才退出多选。
+* 单个和批量设置 TTL 时，指定时间的日期与时分秒分开输入，只有日期使用日历。「⋯」快捷菜单可点击外部或按 Esc 收起。删除、TTL、改前缀和复制目标窗口支持淡入淡出，点击外部会保留窗口、输入和报告。
+* 批量删除和设置 TTL 可先检查当前 TTL，跳过失效的 Key，设为永久时也会跳过已永久的 Key。确认执行后可停止后续批次、查看逐项结果、复制和重新检查明确失败项。仅关闭确认删除的标签，修改 TTL 保留草稿。
+* 批量改前缀后可在原弹窗按状态查看逐项结果、复制失败清单，并单独重新检查明确失败的 Key。执行中可停止后续批次，已完成的修改会保留。只有确认改名成功的原 Key 标签会关闭。
+* 批量改前缀新增「检查并预览」。逐项查看目标冲突、原 Key 失效、前缀不匹配和跨槽情况，再单独确认执行可用项。修改输入后需重新检查。
+* 点击「高级筛选」右侧的刷新按钮，按当前搜索和筛选条件重新加载第一页，保留右侧草稿。批量改前缀部分失败时，只要有已确认的修改，列表也会自动刷新。
+* 多选后点击「改前缀」即可输入新前缀。可替换已有前缀，或给没有公共前缀的 Key 统一添加前缀；确认前可预览名称变化和匹配数量。
+* 右侧编辑区支持同时打开最多 10 个 Key。单击临时预览，双击或编辑后固定。切换标签保留各自的草稿、搜索和滚动位置，圆点标记未保存修改。
+* 拖动标签可排序，中键或 Cmd/Ctrl+W 可关闭，右键可关闭其他或右侧标签。关闭和刷新只确认受影响的草稿，切库或切换连接前仍会提醒。
+* 配置、调试日志和更新缓存只使用 ~/.literedis 下的目录。首次启动不再从旧目录自动导入，尚未迁移的用户请先手动备份并转移配置。
+* 启动时及运行期间每小时清理超过 72 小时的连接调试日志。当前日志和上一份备份各最多 5 MiB，达到上限时提前轮换。`,
+  en: `## Pending changes
+ * Added local operation history with filters for connection, DB, date, operation type and result. Partial success, stopped, failed and unknown outcomes remain distinct, and the history can be cleared. Only necessary metadata is stored; key names, values, command text, addresses and credentials are excluded.
+* Value search and Filters now open one at a time. The open panel’s button stays highlighted. Click it again to close the panel and keep applied filters.
+* View JSON in Stream field values from Value search. The preview shows the message ID and field name. Browse matches within that field and copy a JSONPath. Load older messages manually as needed.
+* For JSON in a Hash value, List item, Set or ZSet member, choose View JSON after a Value search hit. Browse the tree or original text, navigate matches in that member and copy a JSONPath. The read-only preview uses the loaded data.
+* Opening a JSON object or array from Value search can now reveal and highlight the matching field or value in the tree. Browse matches, return to a node or copy its JSONPath. Existing views, tree filters and drafts stay intact. Use text view for matches that cannot be mapped precisely.
+* Value search shows matching keys and total occurrences separately. Browse matches in the results or the editor without rereading Redis. Each key retains up to the first 20 excerpts, subject to a size limit.
+* Click a Value search result to scroll to the selected match and highlight it. New List tabs can jump to a read-only page around the hit. Existing drafts, member filters and pages stay intact. If the match cannot be located, the editor shows the original excerpt.
+* Value search limits the number of keys and total bytes read by connection environment. Each production search requires confirmation. Slow replies increase the pause between batches. If the budget runs out, a read times out or the connection drops, completed results and the remaining count stay visible.
+* Fixed the console occasionally taking focus while editing a command template.
+* Use Value search in the key browser to find text in loaded keys on the server. Filter by key prefix, type and case, stop a search or inspect skipped keys.
+* Press Esc to exit multi-select and clear checked keys without leaving a focus ring on the button. If the ⋯ menu is open, the first press dismisses the menu and the next exits multi-select.
+* Set a single or batch TTL using a calendar for the date and separate 24-hour fields for hours, minutes and seconds. Click outside or press Escape to dismiss the ⋯ menu. Batch delete, TTL, prefix and copy destination panels fade in and out and keep their inputs and results open on outside clicks.
+* Preview TTLs before batch deletion or expiry changes. Missing keys are skipped, as are already permanent keys when removing expiry. Stop future batches, review per-key results, and copy or recheck confirmed failures. Only confirmed deletions close tabs. TTL changes preserve drafts.
+* Batch prefix changes now show per-key results, status filters, a copyable failure list and a separate recheck for confirmed failures. Stop future batches without rolling back completed changes. Only confirmed renames close the original key tabs.
+* Check and preview batch prefix changes before execution. Review conflicts, missing keys, prefix mismatches and cross-slot moves, then run only eligible changes. Editing the inputs requires a fresh check.
+* Refresh the first page with the button to the right of Filters. Current searches, filters and editor drafts are preserved. The key list also refreshes after a partially failed prefix change with confirmed renames.
+* Rename prefix now opens a dialog even when the selected keys share no prefix. Replace a prefix or prepend one to every key, with a name preview and match count before confirmation.
+* Open up to 10 keys in the editor. Click to preview, then double-click or edit to pin. Each tab retains its draft, search and scroll position. A dot marks unsaved changes.
+* Drag to reorder, middle-click or press Cmd/Ctrl+W to close, and right-click to close other tabs or tabs to the right. Closing or refreshing prompts only for affected drafts. Switching connections or databases still checks all drafts.
+* Settings, debug logs and update downloads now use only ~/.literedis. Older folders are no longer imported on startup. If your settings are still in an older folder, back them up and transfer them manually first.
+* Connection debug logs older than 72 hours are cleared at startup and hourly while the app is running. The current log and its single backup are each capped at 5 MiB.`,
 }
 
 export const RELEASE_NOTES = {
+  '0.9.2': {
+    zh: `## v0.9.2 更新内容（相较 v0.9.1）
+* 新增本地操作记录，可按连接、DB、日期、操作类型和结果筛选，区分部分成功、停止、失败和结果未知，并支持清空。只保存必要元数据，不保存 Key 名、Value、命令文本、连接地址或凭据。
+* Value 搜索支持在当前已加载且符合筛选条件的 Key 中查找服务端内容，支持前缀、类型、大小写、进度、停止、跳过原因，以及按环境限制读取预算、批次和动态限速。生产环境搜索前需要明确确认。
+* Value 搜索结果支持多处匹配、片段切换和右侧定位。String、Hash、List、Set、ZSet、Stream 中的 JSON 对象或数组支持只读预览、匹配导航和 JSONPath 复制。
+* 右侧编辑区支持同时打开最多 10 个 Key，标签保留独立草稿、搜索、分页和滚动位置。中栏 Value 搜索、高级筛选和刷新按钮互斥切换，已应用筛选会保留。
+* 批量删除、TTL 和改前缀支持只读预检、逐项结果、停止后续批次、失败重查及结果未知保护；改前缀使用安全重命名，不覆盖已有 Key。
+* Wails 绑定、模拟服务和隔离测试同步更新，前端、Go 后端及桌面交互回归覆盖新增功能。跨未加载页 Value 搜索、真实 Redis、Windows 原生界面和远程发行环境仍按验收范围单独验证。`,
+    en: `## What’s new in v0.9.2 (since v0.9.1)
+* Added local operation history with filters for connection, DB, date, operation type and result. Partial success, stopped, failed and unknown outcomes remain distinct, and the history can be cleared. Only necessary metadata is stored; key names, values, command text, addresses and credentials are excluded.
+* Value search finds server-side content in loaded keys that match the applied scope. It supports prefix, type and case filters, progress, stopping, skip reasons, environment-specific read budgets, batch limits and adaptive pacing. Production searches require explicit confirmation.
+* Value search results retain multiple matches, allow excerpt navigation and locate matches in the editor. JSON objects and arrays in String, Hash, List, Set, ZSet and Stream data support read-only previews, match navigation and JSONPath copying.
+* The editor can keep up to 10 open keys, each with its own draft, search, paging and scroll position. Value search, Filters and Refresh are mutually exclusive in the key browser, while applied filters stay in place.
+* Batch delete, TTL and prefix changes provide read-only previews, per-item results, stop-future-batch controls, failure rechecks and unknown-outcome protection. Prefix changes use safe renames and never overwrite existing keys.
+* Wails bindings, mock services and isolated tests were updated with the feature set. Frontend, Go backend and desktop interaction regressions cover the new behavior. Search across unloaded key pages, real Redis, native Windows UI and remote release infrastructure remain separate validation items.`,
+  },
   '0.9.1': RELEASE_091_NOTES,
   '0.9.0': RELEASE_090_NOTES,
   '0.8.5': RELEASE_085_NOTES,

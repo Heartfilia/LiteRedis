@@ -1,10 +1,12 @@
 <template>
   <div class="string-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <ValueLocation :location="location" />
     <div v-if="props.keyValue?.truncated" class="truncated-hint">⚠️ {{ t('keyEditor.stringTruncated') }}</div>
     <div v-if="readOnlyPreview && !props.keyValue?.truncated" class="truncated-hint">{{ t('reliability.previewReadOnly') }}</div>
-    <JsonViewer v-if="treeMode" :data="treeData" />
-    <textarea v-else v-model="localVal" rows="10" spellcheck="false" autocorrect="off" autocapitalize="off" :aria-label="t('keyEditor.value')" :disabled="saving" :readonly="readOnlyPreview || readOnlyConnection" />
+    <JsonViewer v-if="treeMode" :data="treeData" :target="location?.target" @filtering="treeFiltering = $event" />
+    <textarea v-else ref="area" v-model="localVal" rows="10" spellcheck="false" autocorrect="off" autocapitalize="off" :aria-label="t('keyEditor.value')" :disabled="saving" :readonly="readOnlyPreview || readOnlyConnection" @scroll="syncHighlight" />
+    <div v-if="mark" ref="mirror" class="text-highlight" aria-hidden="true"><ValueMark :parts="mark" /></div>
     <StringRangePreview v-if="props.keyValue?.truncated" :key-name="props.keyValue.key" />
     <ConflictComparison v-if="comparisonSnapshot" :snapshot="comparisonSnapshot" @close="comparisonSnapshot = null" />
     <div class="editor-actions">
@@ -47,7 +49,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { locateString } from '../../utils/valueLocation.js'
+import { jsonTargetFor, parseJsonTargets } from '../../utils/jsonTree.js'
+import { useValueLocation } from './useValueLocation.js'
+import ValueLocation from './ValueLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -89,6 +96,8 @@ const formatApplied = ref(false)
 // 树形只读视图：只在内容能解析成 JSON 时可用
 const treeMode = ref(false)
 const treeData = ref(null)
+const treeFiltering = ref(false)
+const treeSource = ref('')
 const isDirty = computed(() => localVal.value !== originalVal.value)
 const readOnlyPreview = computed(() => !!(props.keyValue?.truncated || props.keyValue?.read_only_reason))
 const readOnlyConnection = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
@@ -102,6 +111,77 @@ watch(() => [workspaceStore.activeConnID, workspaceStore.currentDB, props.keyVal
 }, { flush: 'sync' })
 const unregisterEditor = registerEditorGuard(Symbol('string'), () => ({ dirty: isDirty.value && !readOnlyPreview.value, saving: saving.value, discard: () => { localVal.value = originalVal.value } }))
 onBeforeUnmount(unregisterEditor)
+const area = ref(null)
+const mirror = ref(null)
+const { location: sourceLocation } = useValueLocation(props, hit => {
+  const mark = !readOnlyPreview.value && locateString(hit, localVal.value)
+  return { mark, status: mark ? 'located' : 'changed' }
+})
+// All retained offsets for one search share the same parse. Keep the
+// displayed tree mounted when the search cursor or query changes.
+const sourceHits = computed(() => {
+  const source = sourceLocation.value
+  return source?.mark ? source.hit.group?.matches ?? [source.hit] : null
+})
+const matchedDocument = computed(() => {
+  if (!sourceHits.value) return null
+  try { return parseJsonTargets(localVal.value, sourceHits.value) } catch { return null }
+})
+const mark = computed(() => treeMode.value ? null : sourceLocation.value?.mark)
+const location = computed(() => {
+  const source = sourceLocation.value
+  if (!treeMode.value || !source?.mark) return source
+  const { hit } = source
+  if (treeFiltering.value) return { hit, status: 'treeFilter' }
+  if (treeSource.value !== localVal.value) return { hit, status: 'changed' }
+  const target = jsonTargetFor(matchedDocument.value, hit.offset)
+  if (!target) return { hit, status: 'tree' }
+  return { hit, target, mark: target.parts, status: 'located' }
+})
+
+function showTree(data) {
+  treeSource.value = localVal.value
+  treeData.value = data
+  treeMode.value = true
+}
+
+function closeTree() {
+  treeMode.value = false
+  treeData.value = null
+  treeSource.value = ''
+  treeFiltering.value = false
+}
+
+// Mirror the textarea's wrapping, without focusing the editor, changing
+// its selection, or turning a result click into a pending edit.
+function syncHighlight() {
+  if (!mirror.value || !area.value) return
+  mirror.value.scrollTop = area.value.scrollTop
+  mirror.value.scrollLeft = area.value.scrollLeft
+}
+watch(mark, async (parts, _, onCleanup) => {
+  if (!parts) return
+  let cancelled = false, observer
+  onCleanup(() => { cancelled = true; observer?.disconnect() })
+  await nextTick()
+  const el = area.value, layer = mirror.value
+  if (cancelled || !layer || !el) return
+  const measure = () => {
+    Object.assign(layer.style, {
+      top: `${el.offsetTop + el.clientTop}px`, left: `${el.offsetLeft + el.clientLeft}px`,
+      width: `${el.clientWidth}px`, height: `${el.clientHeight}px`,
+    })
+    syncHighlight()
+  }
+  measure()
+  const target = layer.querySelector('mark')
+  el.scrollTop = Math.max(0, target.offsetTop - el.clientHeight / 2 + target.offsetHeight / 2)
+  syncHighlight()
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(measure)
+    observer.observe(el)
+  }
+}, { immediate: true, flush: 'post' })
 let saveFlashTimer = null
 let errorFlashTimer = null
 
@@ -143,8 +223,13 @@ watch(() => props.keyValue, (kv) => {
   conflictSnapshot.value = null
   comparisonSnapshot.value = null
   formatApplied.value = false
-  treeMode.value = false
-  treeData.value = null
+  closeTree()
+  // A fresh result preview may open the tree. Later clicks and cursor
+  // changes respect the user's selected view in this tab.
+  if (sourceLocation.value?.mark && /^\s*(?:\[|\{)/.test(localVal.value)) {
+    const doc = matchedDocument.value
+    if (jsonTargetFor(doc, sourceLocation.value.hit.offset)) showTree(doc.data)
+  }
   msg.value = ''
 }, { immediate: true })
 
@@ -178,13 +263,13 @@ function formatJson() {
 
 function toggleTreeView() {
   if (treeMode.value) {
-    treeMode.value = false
+    closeTree()
     return
   }
   try {
     if (localVal.value.length > JSON_FORMAT_LIMIT) throw new Error('preview too large')
-    treeData.value = parseJsonLossless(localVal.value)
-    treeMode.value = true
+    const doc = matchedDocument.value
+    showTree(doc ? doc.data : parseJsonLossless(localVal.value))
   } catch (e) {
     ok.value = false
     msg.value = t('keyEditor.jsonInvalid')
@@ -197,10 +282,9 @@ function restoreJson() {
   localVal.value = originalVal.value
   if (treeMode.value) {
     try {
-      treeData.value = parseJsonLossless(localVal.value)
+      showTree(parseJsonLossless(localVal.value))
     } catch {
-      treeMode.value = false
-      treeData.value = null
+      closeTree()
     }
   }
   formatApplied.value = false
@@ -348,10 +432,20 @@ textarea:focus { border-color: rgba(96, 165, 250, 0.92); box-shadow: 0 0 0 3px r
 .string-editor .editor-actions .btn-action:not(.success-flash, .error-flash, .copied, .active):enabled:hover { background: var(--ui-hover); color: var(--ui-accent); }
 .string-editor .editor-actions .btn-primary:enabled:not(.success-flash,.error-flash) { color: white; background: var(--ui-accent-solid); border-color: transparent; }
 .string-editor .editor-actions .btn-primary:enabled:not(.success-flash,.error-flash):hover { background: var(--ui-accent-hover); color: white; }
-.string-editor > textarea[rows] {
+.string-editor > textarea[rows], .text-highlight {
   font: var(--ui-font-title)/1.7 var(--ui-code);
   tab-size: 2;
   padding: 12px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.text-highlight {
+  position: absolute; box-sizing: border-box; overflow: hidden; pointer-events: none;
+  user-select: none; color: transparent; border: 0;
+}
+.text-highlight::after { content: '\200b'; }
+.text-highlight :deep(mark) { background: rgba(255, 189, 32, .46); color: transparent; border-radius: 2px; }
+.string-editor > textarea[rows] {
   border-color: var(--surface-border);
   background: var(--ui-input);
   color: var(--surface-text);

@@ -35,7 +35,7 @@
       <div v-else class="cluster-hint">
         {{ t('keyTree.clusterSearchHint') }}
       </div>
-      <KeyFilterPanel />
+      <KeyFilterPanel v-model:panel="panel" />
     </div>
 
     <!-- 搜索条件收藏暂不开放，保留组件与本机数据供后续评估。 -->
@@ -104,15 +104,15 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useSettingsStore } from '../../stores/settings.js'
-import { useConnectionsStore } from '../../stores/connections.js'
 import { useI18n } from '../../i18n/index.js'
 import CreateKeyButton from './CreateKeyButton.vue'
 import KeyFilterPanel from './KeyFilterPanel.vue'
 
+const panel = defineModel('panel', { type: String, required: true })
+
 const { t } = useI18n()
 const workspaceStore = useWorkspaceStore()
 const settingsStore = useSettingsStore()
-const connectionsStore = useConnectionsStore()
 
 const pattern = ref('')
 const loading = ref(false)
@@ -122,10 +122,7 @@ const inputRowRef = ref(null)
 const shellRef = ref(null)
 const dropdownStyle = ref({})
 let blurTimer = null
-const activeConn = computed(() => connectionsStore.connections.find(c => c.id === workspaceStore.activeConnID))
-const isCluster = computed(() => !!activeConn.value?.is_cluster)
-const allowClusterScan = computed(() => !!activeConn.value?.allow_cluster_scan)
-const clusterExactOnly = computed(() => isCluster.value && !allowClusterScan.value)
+const clusterExactOnly = computed(() => workspaceStore.keyListExactOnly)
 
 const filteredPinnedHistory = computed(() => {
   const id = workspaceStore.activeConnID

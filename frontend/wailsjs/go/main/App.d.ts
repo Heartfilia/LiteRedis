@@ -6,11 +6,11 @@ import {redis} from '../models';
 
 export function ApplyThirdPartyImport(arg1:string):Promise<config.ImportSummary>;
 
-export function BatchDeleteKeys(arg1:string,arg2:Array<string>):Promise<config.BatchKeyResult>;
+export function BatchDeleteKeys(arg1:string,arg2:Array<string>,arg3:number,arg4:string):Promise<config.BatchKeyResult>;
 
-export function BatchRenamePrefix(arg1:string,arg2:Array<string>,arg3:string,arg4:string):Promise<config.BatchKeyResult>;
+export function BatchRenamePrefix(arg1:string,arg2:Array<string>,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<config.BatchKeyResult>;
 
-export function BatchSetKeysTTL(arg1:string,arg2:Array<string>,arg3:number):Promise<config.BatchKeyResult>;
+export function BatchSetKeysTTL(arg1:string,arg2:Array<string>,arg3:number,arg4:number,arg5:string):Promise<config.BatchKeyResult>;
 
 export function CancelConnectionDiagnosis(arg1:string):Promise<boolean>;
 
@@ -22,9 +22,13 @@ export function CancelOperationTask(arg1:string):Promise<boolean>;
 
 export function CancelThirdPartyImport(arg1:string):Promise<config.OperationResult>;
 
+export function CancelValueSearch(arg1:string):Promise<void>;
+
 export function CheckLatestRelease():Promise<main.VersionInfo>;
 
 export function ClearCommandHistory():Promise<config.OperationResult>;
+
+export function ClearOperationRecords():Promise<config.OperationResult>;
 
 export function CloseApp():Promise<void>;
 
@@ -84,6 +88,8 @@ export function GetKeyInfo(arg1:string,arg2:string):Promise<config.RedisKey>;
 
 export function GetLocalAPIInfo():Promise<main.LocalAPIInfo>;
 
+export function GetOperationRecords(arg1:config.OperationRecordQuery):Promise<config.OperationRecordPage>;
+
 export function GetPubSubStatus(arg1:string):Promise<main.PubSubStatus>;
 
 export function GetReleaseNotes(arg1:string):Promise<main.ReleaseNotes>;
@@ -128,6 +134,10 @@ export function MarkVersionSeen(arg1:string):Promise<config.OperationResult>;
 
 export function PingConnection(arg1:string):Promise<config.OperationResult>;
 
+export function PreviewBatchKeys(arg1:string,arg2:Array<string>,arg3:number,arg4:string):Promise<main.BatchPreview>;
+
+export function PreviewRenamePrefix(arg1:string,arg2:Array<string>,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<main.PrefixPreview>;
+
 export function PreviewThirdPartyImport(arg1:string):Promise<config.ThirdPartyImportPreview>;
 
 export function PublishKeyValue(arg1:string,arg2:config.KeyValue,arg3:number,arg4:string):Promise<config.OperationResult>;
@@ -165,6 +175,8 @@ export function ScanKeys(arg1:string,arg2:string,arg3:number,arg4:number):Promis
 export function ScanMemoryReport(arg1:string,arg2:string,arg3:number):Promise<config.MemoryReport>;
 
 export function ScanMemoryReportForDB(arg1:string,arg2:number,arg3:string,arg4:number):Promise<config.MemoryReport>;
+
+export function SearchLoadedValues(arg1:string,arg2:number,arg3:string,arg4:redis.ValueSearchRequest):Promise<redis.ValueSearchResult>;
 
 export function SearchValue(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean,arg6:number):Promise<config.KeyValue>;
 

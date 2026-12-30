@@ -15,7 +15,7 @@ func TestTTLBatchCountsConfirmedSuccessBeforeFailure(t *testing.T) {
 			return false
 		}
 		if cmd.Args()[1] == "ok" {
-			cmd.(*goredis.BoolCmd).SetVal(true)
+			cmd.(*goredis.Cmd).SetVal(int64(1))
 		} else {
 			cmd.SetErr(errors.New("NOPERM EXPIRE denied"))
 		}

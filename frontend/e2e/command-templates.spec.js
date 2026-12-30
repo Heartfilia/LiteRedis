@@ -47,6 +47,16 @@ async function saveAndSelect(page, body = 'GET {{key}}') {
   return panel
 }
 
+test('clicking a template field keeps keyboard input out of the console', async ({ page }) => {
+  await openTemplates(page)
+  const name = page.locator('.command-templates .template-form input')
+  await name.click()
+  await page.keyboard.type('Template name')
+  await expect(name).toHaveValue('Template name')
+  await expect(page.locator('.console-input')).toHaveValue('')
+  expect(await page.evaluate(() => window.__templateCommands)).toEqual([])
+})
+
 test('template save, safely quoted preview and prepare never execute or persist parameter values', async ({ page }) => {
   await openTemplates(page)
   const panel = await saveAndSelect(page)

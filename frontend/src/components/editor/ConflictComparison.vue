@@ -26,7 +26,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getEditConflict } from '../../api/wails.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useSettingsStore } from '../../stores/settings.js'
@@ -40,6 +40,7 @@ const props = defineProps({ snapshot: { type: Object, required: true } })
 const emit = defineEmits(['close'])
 let disposeEscape = null
 const workspaceStore = useWorkspaceStore()
+watch(() => workspaceStore.activeKeyTab?.id, () => emit('close'))
 const settingsStore = useSettingsStore()
 const { t } = useI18n()
 const loading = ref(true)

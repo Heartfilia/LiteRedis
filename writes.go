@@ -44,13 +44,21 @@ func writeResult(err error) config.OperationResult {
 }
 
 func (a *App) runWrite(connID string, apply func(context.Context, redis.UniversalClient) error) config.OperationResult {
+	return a.runWriteNamed(connID, "write", apply)
+}
+
+func (a *App) runWriteNamed(connID, kind string, apply func(context.Context, redis.UniversalClient) error) config.OperationResult {
 	ctx, client, done, err := a.writeClient(connID)
 	if err != nil {
-		return config.OperationResult{Code: "rejected", Message: err.Error()}
+		result := config.OperationResult{Code: "rejected", Message: err.Error()}
+		a.recordSimpleOperation(kind, connID, result)
+		return result
 	}
 	defer done()
 	defer redisbackend.InvalidateConnectionListChunks(connID)
-	return writeResult(apply(ctx, client))
+	result := writeResult(apply(ctx, client))
+	a.recordSimpleOperation(kind, connID, result)
+	return result
 }
 
 func batchWriteResult(affected, total int, err error) config.BatchKeyResult {

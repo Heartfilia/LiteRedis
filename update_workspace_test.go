@@ -26,7 +26,23 @@ func isolatedUpdateHome(t *testing.T) string {
 func TestUpdateWorkspaceIsolationAndCleanup(t *testing.T) {
 	home := isolatedUpdateHome(t)
 	root := filepath.Join(home, ".literedis", "updates")
+	// The former download location must never be scanned, even for expired packages.
+	legacy, err := os.MkdirTemp(os.TempDir(), updateTempPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(legacy) })
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.WriteFile(filepath.Join(legacy, "SHA256SUMS"), []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(legacy, old, old); err != nil {
+		t.Fatal(err)
+	}
 	cleanupUpdateCache()
+	if _, err := os.Stat(filepath.Join(legacy, "SHA256SUMS")); err != nil {
+		t.Fatal("cleanup touched a download outside ~/.literedis", err)
+	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("startup created an update cache without downloading")
 	}
@@ -43,7 +59,6 @@ func TestUpdateWorkspaceIsolationAndCleanup(t *testing.T) {
 	if active == other || filepath.Dir(active) != root || filepath.Dir(other) != root {
 		t.Fatalf("unexpected workspace locations: %s, %s", active, other)
 	}
-	old := time.Now().Add(-48 * time.Hour)
 	for _, dir := range []string{active, other} {
 		if info, err := os.Stat(dir); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
 			t.Fatal("workspace is missing or publicly accessible")

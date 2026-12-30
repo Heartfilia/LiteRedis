@@ -61,3 +61,27 @@ func IsReadOnlyCommandAllowed(command string) bool {
 	_, ok := readonlyAllowedCommands[name]
 	return ok
 }
+
+// IsSessionCommand reports commands that affect the client session or
+// subscription state but do not mutate Redis data. They are excluded from the
+// local data operation history.
+func IsSessionCommand(command string) bool {
+	args, err := splitCommand(command)
+	if err != nil || len(args) == 0 {
+		return false
+	}
+	fields := make([]string, len(args))
+	for i, arg := range args {
+		fields[i] = arg.(string)
+	}
+	name := strings.ToUpper(fields[0])
+	switch name {
+	case "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING",
+		"MULTI", "EXEC", "DISCARD", "WATCH", "UNWATCH", "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE", "MONITOR":
+		return true
+	case "CLIENT":
+		return len(fields) < 2 || strings.ToUpper(fields[1]) != "KILL"
+	default:
+		return false
+	}
+}

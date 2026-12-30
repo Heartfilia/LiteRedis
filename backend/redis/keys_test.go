@@ -343,6 +343,31 @@ func TestRenameKeysPrefix(t *testing.T) {
 	}
 }
 
+func TestAddKeysPrefixKeepsNamesTTLAndExistingTargets(t *testing.T) {
+	ctx := context.Background()
+	client := testRedisClient(t)
+	keys := []string{"user:1", "order:2", "无分隔符"}
+	for _, key := range append(keys, "test:order:2") {
+		if err := client.Set(ctx, key, key, time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := AddKeysPrefix(ctx, client, keys, "  "); n != 0 || err == nil {
+		t.Fatal("whitespace prefix was accepted")
+	}
+	if n, err := AddKeysPrefix(ctx, client, keys, "test:"); err != nil || n != 2 {
+		t.Fatalf("added = %d, err = %v", n, err)
+	}
+	for key, value := range map[string]string{"test:user:1": "user:1", "test:无分隔符": "无分隔符", "test:order:2": "test:order:2", "order:2": "order:2"} {
+		if got, err := client.Get(ctx, key).Result(); err != nil || got != value {
+			t.Fatalf("%s: got %q, err = %v", key, got, err)
+		}
+		if ttl, err := client.TTL(ctx, key).Result(); err != nil || ttl <= 0 {
+			t.Fatalf("%s: ttl = %s, err = %v", key, ttl, err)
+		}
+	}
+}
+
 func TestRenameKeysPrefixSkipsExistingTarget(t *testing.T) {
 	ctx := context.Background()
 	client := testRedisClient(t)

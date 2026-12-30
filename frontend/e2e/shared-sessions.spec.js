@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { installWailsMock } from './wails-mock.js'
 
-test('migration failure reports the error without starting onboarding or marking notes', async ({ page }) => {
+test('configuration read failure reports the error without starting onboarding or marking notes', async ({ page }) => {
   await installWailsMock(page, { connections: [] })
   await page.addInitScript(() => {
     window.startupWrites = []
     window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
-      if (method === 'ListConnections' || method === 'GetSettings') return async () => { throw new Error('configuration migration failed') }
+      if (method === 'ListConnections' || method === 'GetSettings') return async () => { throw new Error('configuration read failed') }
       if (['CompleteOnboarding', 'MarkVersionSeen', 'SaveSettings', 'SaveConnection'].includes(method)) {
         return async () => { window.startupWrites.push(method); return { success: true } }
       }
@@ -14,7 +14,7 @@ test('migration failure reports the error without starting onboarding or marking
     } })
   })
   await page.goto('/')
-  await expect(page.locator('.app-toast')).toContainText('configuration migration failed')
+  await expect(page.locator('.app-toast')).toContainText('configuration read failed')
   await expect(page.locator('.welcome-overlay, .wn-overlay')).toHaveCount(0)
   expect(await page.evaluate(() => window.startupWrites)).toEqual([])
 })

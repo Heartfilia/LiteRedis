@@ -40,17 +40,11 @@ func cleanupUpdateCache() {
 	if root, err := updateCacheDir(false); err == nil {
 		_ = cleanupStaleUpdateDirs(root, cutoff)
 	}
-	// Older builds downloaded into the system temp directory.
-	_ = cleanupStaleUpdateDirs(os.TempDir(), cutoff)
 }
 
 func isUpdateWorkspace(name string) bool {
-	for _, prefix := range []string{updateTempPrefix, "litetredis-update-"} {
-		if suffix, ok := strings.CutPrefix(name, prefix); ok && suffix != "" && strings.Trim(suffix, "0123456789") == "" {
-			return true
-		}
-	}
-	return false
+	suffix, ok := strings.CutPrefix(name, updateTempPrefix)
+	return ok && suffix != "" && strings.Trim(suffix, "0123456789") == ""
 }
 
 // Never recursively delete an update directory: an interrupted DMG detach

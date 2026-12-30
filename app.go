@@ -33,9 +33,11 @@ type App struct {
 	pubsubMu        sync.Mutex
 	pubsub          map[string]*pubSubSession
 	initWindowState config.WindowState
+	stopLogCleanup  func()
 
 	memoryScanMu     sync.Mutex
 	memoryScanCancel context.CancelFunc
+	valueSearch      valueSearchSlot
 	exportMu         sync.Mutex
 	exportCancel     context.CancelFunc
 	closeMu          sync.Mutex
@@ -44,8 +46,9 @@ type App struct {
 	tasksMu          sync.Mutex
 	tasks            []*operationRun
 
-	thirdPartyMu      sync.Mutex
-	thirdPartyPending *thirdPartyPendingImport
+	thirdPartyMu            sync.Mutex
+	thirdPartyPending       *thirdPartyPendingImport
+	operationHistoryEnabled bool
 }
 
 // thirdPartyPendingImport keeps a parsed export in memory between the preview
@@ -117,6 +120,8 @@ func NewApp() *App {
 // so we can call the runtime methods
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.operationHistoryEnabled = true
+	a.stopLogCleanup = config.StartDebugLogCleanup()
 	cleanupUpdateCache()
 	// 启动本地数据提取 API（默认开启，失败不影响主功能）
 	if settings, err := config.GetSettings(); err == nil {
@@ -136,12 +141,16 @@ func (a *App) startup(ctx context.Context) {
 
 // shutdown is called when the app exits
 func (a *App) shutdown(ctx context.Context) {
+	if a.stopLogCleanup != nil {
+		a.stopLogCleanup()
+	}
 	// 保存窗口尺寸和位置
 	w, h := wailsruntime.WindowGetSize(ctx)
 	x, y := wailsruntime.WindowGetPosition(ctx)
 	_ = config.SaveWindowState(config.WindowState{X: x, Y: y, Width: w, Height: h})
 
 	a.stopAllPubSub()
+	a.valueSearch.stop("")
 	a.CancelKeyExport()
 	a.tasksMu.Lock()
 	for _, task := range a.tasks {
@@ -372,7 +381,7 @@ func (a *App) GetKeyInfo(connID string, key string) (config.RedisKey, error) {
 
 // DeleteKey 删除 key
 func (a *App) DeleteKey(connID string, key string) config.OperationResult {
-	result := a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	result := a.runWriteNamed(connID, "delete", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.DeleteKey(ctx, client, key)
 	})
 	if result.Success {
@@ -383,7 +392,7 @@ func (a *App) DeleteKey(connID string, key string) config.OperationResult {
 
 // RenameKey 重命名 key
 func (a *App) RenameKey(connID, oldKey, newKey string) config.OperationResult {
-	result := a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	result := a.runWriteNamed(connID, "rename", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.RenameKey(ctx, client, oldKey, newKey)
 	})
 	if result.Success {
@@ -394,7 +403,7 @@ func (a *App) RenameKey(connID, oldKey, newKey string) config.OperationResult {
 
 // SetTTL 设置 key TTL
 func (a *App) SetTTL(connID, key string, ttlSec int64) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "ttl", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.SetTTL(ctx, client, key, ttlSec)
 	})
 }
@@ -454,49 +463,126 @@ func (a *App) ensureWritable(connID string) error {
 	return nil
 }
 
-// BatchDeleteKeys 批量删除 key
-func (a *App) BatchDeleteKeys(connID string, keys []string) config.BatchKeyResult {
-	ctx, client, done, err := a.writeClient(connID)
-	if err != nil {
-		return config.BatchKeyResult{Message: err.Error()}
-	}
-	defer done()
-	if len(keys) == 0 {
-		return config.BatchKeyResult{Success: true}
-	}
-	affected, err := redisbackend.DeleteKeys(ctx, client, keys)
-	for _, key := range keys {
-		a.registry.Unpublish(connID, key)
-	}
-	return batchWriteResult(affected, len(keys), err)
+type BatchPreview struct {
+	Rows []redisbackend.BatchKeyCheck `json:"rows"`
+	Code string                       `json:"code,omitempty"`
 }
 
-// BatchSetKeysTTL 批量设置 TTL，-1 表示永久
-func (a *App) BatchSetKeysTTL(connID string, keys []string, ttlSec int64) config.BatchKeyResult {
-	ctx, client, done, err := a.writeClient(connID)
-	if err != nil {
-		return config.BatchKeyResult{Message: err.Error()}
-	}
-	defer done()
-	if len(keys) == 0 {
+func (a *App) PreviewBatchKeys(connID string, keys []string, db int, updatedAt string) BatchPreview {
+	var rows []redisbackend.BatchKeyCheck
+	result := a.withBatchTarget(connID, db, updatedAt, func(ctx context.Context, client redis.UniversalClient) config.BatchKeyResult {
+		var err error
+		rows, err = redisbackend.CheckBatchKeys(ctx, client, keys)
+		if err != nil {
+			if redisbackend.RedisErrorCode(err) == "invalid" {
+				return config.BatchKeyResult{Code: "invalid"}
+			}
+			return config.BatchKeyResult{Code: "read_failed"}
+		}
 		return config.BatchKeyResult{Success: true}
-	}
-	affected, err := redisbackend.SetKeysTTL(ctx, client, keys, ttlSec)
-	return batchWriteResult(affected, len(keys), err)
+	})
+	return BatchPreview{Rows: rows, Code: result.Code}
 }
 
-// BatchRenamePrefix 批量替换选中 key 的前缀
-func (a *App) BatchRenamePrefix(connID string, keys []string, oldPrefix, newPrefix string) config.BatchKeyResult {
-	ctx, client, done, err := a.writeClient(connID)
+func (a *App) BatchDeleteKeys(connID string, keys []string, db int, updatedAt string) config.BatchKeyResult {
+	result := a.withBatchTarget(connID, db, updatedAt, func(ctx context.Context, client redis.UniversalClient) config.BatchKeyResult {
+		defer redisbackend.InvalidateConnectionListChunks(connID)
+		rows, affected, err := redisbackend.ExecuteDeleteKeys(ctx, client, keys)
+		for _, row := range rows {
+			if row.Status == "success" || row.Status == "unknown" || row.Code == "missing" {
+				a.registry.Unpublish(connID, row.Key)
+			}
+		}
+		result := batchWriteResult(affected, len(keys), err)
+		result.Outcomes = rows
+		return result
+	})
+	a.recordBatchOperation("delete", connID, db, "", 0, len(keys), result)
+	return result
+}
+
+func (a *App) BatchSetKeysTTL(connID string, keys []string, ttlSec int64, db int, updatedAt string) config.BatchKeyResult {
+	result := a.withBatchTarget(connID, db, updatedAt, func(ctx context.Context, client redis.UniversalClient) config.BatchKeyResult {
+		rows, affected, err := redisbackend.ExecuteKeysTTL(ctx, client, keys, ttlSec)
+		result := batchWriteResult(affected, len(keys), err)
+		result.Outcomes = rows
+		return result
+	})
+	a.recordBatchOperation("ttl", connID, db, "", 0, len(keys), result)
+	return result
+}
+
+func (a *App) withPrefixTarget(connID string, keys []string, oldPrefix, newPrefix, mode string, db int, updatedAt string,
+	run func(context.Context, redis.UniversalClient) config.BatchKeyResult) config.BatchKeyResult {
+	if len(keys) == 0 || db < 0 || strings.TrimSpace(newPrefix) == "" || newPrefix == oldPrefix ||
+		!(mode == "add" && oldPrefix == "" || mode == "replace" && strings.TrimSpace(oldPrefix) != "") {
+		return config.BatchKeyResult{Code: "invalid", Message: "前缀或修改方式无效"}
+	}
+	return a.withBatchTarget(connID, db, updatedAt, run)
+}
+
+// Preview and every submitted batch independently pin the DB and check the live and saved profile.
+func (a *App) withBatchTarget(connID string, db int, updatedAt string,
+	run func(context.Context, redis.UniversalClient) config.BatchKeyResult) config.BatchKeyResult {
+	changed := config.BatchKeyResult{Code: "target_changed", Message: "目标连接或 DB 已变化，请重新选择"}
+	version, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil || db < 0 {
+		return changed
+	}
+	before, cfg, current, err := a.manager.GetClientState(connID)
+	if err != nil || cfg.ReadOnly || current != db || !cfg.UpdatedAt.Equal(version) {
+		return changed
+	}
+	client, release, err := a.manager.NewOperationClientForDB(connID, db)
 	if err != nil {
-		return config.BatchKeyResult{Message: err.Error()}
+		return config.BatchKeyResult{Code: "rejected", Message: err.Error()}
 	}
-	defer done()
-	if len(keys) == 0 || strings.TrimSpace(oldPrefix) == "" {
+	defer release()
+	saved, err := config.GetConnection(connID)
+	if err != nil || saved == nil || saved.ReadOnly || !saved.UpdatedAt.Equal(version) || !a.manager.MatchesSavedProfile(*saved) {
+		return changed
+	}
+	after, live, current, err := a.manager.GetClientState(connID)
+	if err != nil || after != before || current != db || live.ReadOnly || !live.UpdatedAt.Equal(version) {
+		return changed
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	return run(ctx, client)
+}
+
+type PrefixPreview struct {
+	Rows []redisbackend.PrefixCheck `json:"rows"`
+	Code string                     `json:"code,omitempty"`
+}
+
+func (a *App) PreviewRenamePrefix(connID string, keys []string, oldPrefix, newPrefix, mode string, db int, updatedAt string) PrefixPreview {
+	var rows []redisbackend.PrefixCheck
+	result := a.withPrefixTarget(connID, keys, oldPrefix, newPrefix, mode, db, updatedAt, func(ctx context.Context, client redis.UniversalClient) config.BatchKeyResult {
+		var err error
+		rows, err = redisbackend.CheckKeyPrefixes(ctx, client, keys, oldPrefix, newPrefix)
+		if err != nil {
+			if redisbackend.RedisErrorCode(err) == "invalid" {
+				return config.BatchKeyResult{Code: "invalid"}
+			}
+			return config.BatchKeyResult{Code: "read_failed"}
+		}
 		return config.BatchKeyResult{Success: true}
-	}
-	renamed, err := redisbackend.RenameKeysPrefix(ctx, client, keys, oldPrefix, newPrefix)
-	return batchWriteResult(renamed, len(keys), err)
+	})
+	return PrefixPreview{Rows: rows, Code: result.Code}
+}
+
+// BatchRenamePrefix rechecks destination absence atomically with RENAMENX.
+func (a *App) BatchRenamePrefix(connID string, keys []string, oldPrefix, newPrefix, mode string, db int, updatedAt string) config.BatchKeyResult {
+	result := a.withPrefixTarget(connID, keys, oldPrefix, newPrefix, mode, db, updatedAt, func(ctx context.Context, client redis.UniversalClient) config.BatchKeyResult {
+		defer redisbackend.InvalidateConnectionListChunks(connID)
+		rows, renamed, err := redisbackend.ExecuteKeyPrefixes(ctx, client, keys, oldPrefix, newPrefix)
+		result := batchWriteResult(renamed, len(keys), err)
+		result.Outcomes = rows
+		return result
+	})
+	a.recordBatchOperation("rename", connID, db, "", 0, len(keys), result)
+	return result
 }
 
 // GetDatabases 返回连接的 DB 数量（集群为 1，读取失败回退 16）
@@ -709,7 +795,7 @@ func (a *App) importKeysFromFile(connID string, overwrite bool, db int, updatedA
 		keys[i] = entries[i].Key
 	}
 	index := 0
-	return run.batch(keys, func(string) (bool, error, bool) {
+	result := run.batch(keys, func(string) (bool, error, bool) {
 		entry := entries[index]
 		index++
 		if entry.TTL == 0 {
@@ -717,7 +803,9 @@ func (a *App) importKeysFromFile(connID string, overwrite bool, db int, updatedA
 		}
 		written, err := redisbackend.WriteExportedKey(run.ctx, client, entry, overwrite)
 		return written, err, true
-	}), nil
+	})
+	a.recordTaskOperation(run.snapshot())
+	return result, nil
 }
 
 // CopyKeysToDatabase 把 key 复制到同一实例的另一个 DB（Redis 6.2+）
@@ -745,13 +833,16 @@ func (a *App) CopyKeysToDatabase(connID string, keys []string, dstDB int, overwr
 	client, release, err := a.manager.NewOperationClientForDB(connID, db)
 	if err != nil {
 		run.finish(err)
+		a.recordTaskOperation(run.snapshot())
 		return config.BatchKeyResult{Message: err.Error()}
 	}
 	defer release()
-	return run.batch(keys, func(key string) (bool, error, bool) {
+	result := run.batch(keys, func(key string) (bool, error, bool) {
 		copied, _, _, err := redisbackend.CopyKeysToDB(run.ctx, client, []string{key}, dstDB, overwrite)
 		return copied > 0, err, true
 	})
+	a.recordTaskOperation(run.snapshot())
+	return result
 }
 
 // CopyKeysToConnection 把 key 复制到另一个已连接的实例，保留 TTL
@@ -784,23 +875,27 @@ func (a *App) CopyKeysToConnection(srcConnID, dstConnID string, keys []string, o
 	src, releaseSrc, err := a.manager.NewOperationClientForDB(srcConnID, srcDB)
 	if err != nil {
 		run.finish(err)
+		a.recordTaskOperation(run.snapshot())
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
 	defer releaseSrc()
 	dst, releaseDst, err := a.manager.NewOperationClientForDB(dstConnID, dstDB)
 	if err != nil {
 		run.finish(err)
+		a.recordTaskOperation(run.snapshot())
 		return config.BatchKeyResult{Message: err.Error()}, nil
 	}
 	defer releaseDst()
-	return run.batch(keys, func(key string) (bool, error, bool) {
+	result := run.batch(keys, func(key string) (bool, error, bool) {
 		entry, err := redisbackend.ReadKeyForExport(run.ctx, src, key)
 		if err != nil || entry.TTL == 0 {
 			return false, err, false
 		}
 		written, err := redisbackend.WriteExportedKey(run.ctx, dst, entry, overwrite)
 		return written, err, true
-	}), nil
+	})
+	a.recordTaskOperation(run.snapshot())
+	return result, nil
 }
 
 // GetSlowLog 读取当前连接的慢查询记录
@@ -953,10 +1048,14 @@ func (a *App) ExecuteRedisCommandForce(connID, command string) (config.RedisCons
 func (a *App) executeRedisCommand(connID, command string) (config.RedisConsoleResult, error) {
 	ctx, client, done, err := a.operationClient(connID, 15*time.Second)
 	if err != nil {
-		return config.RedisConsoleResult{Code: "rejected", Command: command, Error: err.Error()}, nil
+		result := config.RedisConsoleResult{Code: "rejected", Command: command, Error: err.Error()}
+		a.recordConsoleOperation(connID, command, result)
+		return result, nil
 	}
 	defer done()
-	return redisbackend.ExecuteRedisCommandWithState(ctx, client, command, connID, a.manager), nil
+	result := redisbackend.ExecuteRedisCommandWithState(ctx, client, command, connID, a.manager)
+	a.recordConsoleOperation(connID, command, result)
+	return result, nil
 }
 
 // ============================================================
@@ -999,28 +1098,28 @@ func (a *App) SearchValue(connID, key, keyType, pattern string, exact bool, curs
 
 // SetString 设置 string
 func (a *App) SetString(connID, key, value string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.SetStringPreserveTTL(ctx, client, key, value)
 	})
 }
 
 // CreateKey 创建一个新 key。
 func (a *App) CreateKey(connID string, req config.CreateKeyRequest) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "create", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.CreateKey(ctx, client, req)
 	})
 }
 
 // HSet 设置 hash field
 func (a *App) HSet(connID, key, field, value string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.HSet(ctx, client, key, field, value)
 	})
 }
 
 // HDel 删除 hash field
 func (a *App) HDel(connID, key, field string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "delete", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.HDel(ctx, client, key, field)
 	})
 }
@@ -1028,7 +1127,7 @@ func (a *App) HDel(connID, key, field string) config.OperationResult {
 // LPush 向 list 头部插入
 func (a *App) LPush(connID, key, value string) config.OperationResult {
 	defer a.invalidateListCache(connID, key)
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.LPush(ctx, client, key, value)
 	})
 }
@@ -1036,7 +1135,7 @@ func (a *App) LPush(connID, key, value string) config.OperationResult {
 // RPush 向 list 尾部插入
 func (a *App) RPush(connID, key, value string) config.OperationResult {
 	defer a.invalidateListCache(connID, key)
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.RPush(ctx, client, key, value)
 	})
 }
@@ -1044,7 +1143,7 @@ func (a *App) RPush(connID, key, value string) config.OperationResult {
 // LSet 设置 list 指定索引的值
 func (a *App) LSet(connID, key string, index int64, value string) config.OperationResult {
 	defer a.invalidateListCache(connID, key)
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.LSet(ctx, client, key, index, value)
 	})
 }
@@ -1052,49 +1151,49 @@ func (a *App) LSet(connID, key string, index int64, value string) config.Operati
 // LRem 删除 list 中匹配的元素
 func (a *App) LRem(connID, key string, count int64, value string) config.OperationResult {
 	defer a.invalidateListCache(connID, key)
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "delete", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.LRem(ctx, client, key, count, value)
 	})
 }
 
 // SAdd 向 set 添加成员
 func (a *App) SAdd(connID, key, member string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.SAdd(ctx, client, key, member)
 	})
 }
 
 // SRem 从 set 删除成员
 func (a *App) SRem(connID, key, member string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "delete", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.SRem(ctx, client, key, member)
 	})
 }
 
 // RenameSetMember 原子重命名 set 成员
 func (a *App) RenameSetMember(connID, key, source, destination string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "rename", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.RenameSetMember(ctx, client, key, source, destination)
 	})
 }
 
 // ZAdd 向 zset 添加成员
 func (a *App) ZAdd(connID, key, member string, score float64) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "set", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.ZAdd(ctx, client, key, member, score)
 	})
 }
 
 // ZRem 从 zset 删除成员
 func (a *App) ZRem(connID, key, member string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "delete", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.ZRem(ctx, client, key, member)
 	})
 }
 
 // RenameZSetMember 原子重命名 zset 成员并保留当前 score
 func (a *App) RenameZSetMember(connID, key, source, destination string) config.OperationResult {
-	return a.runWrite(connID, func(ctx context.Context, client redis.UniversalClient) error {
+	return a.runWriteNamed(connID, "rename", func(ctx context.Context, client redis.UniversalClient) error {
 		return redisbackend.RenameZSetMember(ctx, client, key, source, destination)
 	})
 }
@@ -1125,6 +1224,19 @@ func (a *App) PushCommandHistory(command string) config.OperationResult {
 // ClearCommandHistory 清空命令历史
 func (a *App) ClearCommandHistory() config.OperationResult {
 	if err := config.ClearCommandHistory(); err != nil {
+		return config.OperationResult{Success: false, Message: err.Error()}
+	}
+	return config.OperationResult{Success: true}
+}
+
+// GetOperationRecords returns local write metadata only; values and key names
+// are deliberately absent from the persisted records.
+func (a *App) GetOperationRecords(query config.OperationRecordQuery) (config.OperationRecordPage, error) {
+	return config.GetOperationRecords(query)
+}
+
+func (a *App) ClearOperationRecords() config.OperationResult {
+	if err := config.ClearOperationRecords(); err != nil {
 		return config.OperationResult{Success: false, Message: err.Error()}
 	}
 	return config.OperationResult{Success: true}

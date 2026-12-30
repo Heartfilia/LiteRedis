@@ -106,12 +106,13 @@ const publishPayload = ref('')
 const publishing = ref(false)
 const publishStatus = ref('')
 const publishFailed = ref(false)
-const unregisterEditor = registerEditorGuard(Symbol('publish'), () => ({
+const panelId = Symbol('publish')
+const unregisterEditor = registerEditorGuard(panelId, () => ({
   dirty: publishPayload.value !== '', saving: publishing.value,
   discard: () => { publishPayload.value = '' },
-}))
+}), panelId)
 onBeforeUnmount(unregisterEditor)
-async function closePanel() { if (await confirmDiscardEdits()) emit('close') }
+async function closePanel() { if (await confirmDiscardEdits({ editorId: panelId })) emit('close') }
 let publishTimer = null
 let seq = 0
 

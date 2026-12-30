@@ -5,16 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sync"
 )
 
-const migrationMarker = ".migrated-v1"
-
-// Resolve lazily: package imports (including Wails binding generation) must not
-// migrate user data. NewServer needs the API token before the window is shown.
+// Resolve lazily so importing the package never touches the user's home.
 var userStorage = sync.OnceValue(prepareStorage)
 
 type storagePaths struct {
@@ -31,8 +27,9 @@ func storageFile(name string) (string, error) {
 	return path, err
 }
 
-func KnownHostsPath() (string, error) { return storageFile("ssh_known_hosts.json") }
-func APITokenPath() (string, error)   { return storageFile("api_token") }
+func KnownHostsPath() (string, error)       { return storageFile("ssh_known_hosts.json") }
+func APITokenPath() (string, error)         { return storageFile("api_token") }
+func OperationHistoryPath() (string, error) { return storageFile("operation-history.json") }
 
 func regularFileExists(path string) (bool, error) {
 	info, err := os.Lstat(path)
@@ -80,68 +77,29 @@ func prepareStorage() storagePaths {
 	s := storagePaths{paths: make(map[string]string), errs: make(map[string]error)}
 	configDir, configErr := UserDataDir("config", true)
 	logDir, logErr := UserDataDir("logs", true)
-	for _, name := range []string{"connections.json", "window.json", "ssh_known_hosts.json", "api_token", "connection-debug.log", "connection-debug.log.old"} {
+	for _, name := range []string{"connections.json", "window.json", "ssh_known_hosts.json", "api_token", "operation-history.json", "connection-debug.log"} {
 		dir, err := configDir, configErr
-		if name == "connection-debug.log" || name == "connection-debug.log.old" {
+		if name == "connection-debug.log" {
 			dir, err = logDir, logErr
 		}
 		if err != nil {
 			s.errs[name] = err
 			continue
 		}
-		s.paths[name] = filepath.Join(dir, name)
-	}
-	if configErr == nil {
-		configErr = s.migrate(configDir)
-	}
-	if configErr != nil {
-		for name := range s.paths {
-			s.errs[name] = configErr
-		}
-	}
-	return s
-}
-
-// Serialize first launches with normal saves. Publish the marker last, so a
-// partial migration resumes per file but later deletions never revive old data.
-func (s storagePaths) migrate(dir string) error {
-	marker := filepath.Join(dir, migrationMarker)
-	done, err := regularFileExists(marker)
-	if err != nil {
-		return err
-	}
-	if !done {
-		unlock, err := lockConfigFile(s.paths["connections.json"]+".lock", true)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		// A second process may have finished the migration while we waited.
-		done, err = regularFileExists(marker)
-		if err != nil {
-			return err
-		}
-	}
-	for name, dst := range s.paths {
-		if done && name == "connections.json" {
+		dst := filepath.Join(dir, name)
+		s.paths[name] = dst
+		if name == "connections.json" {
 			continue // checked under the store lock on each read
 		}
 		exists, err := regularFileExists(dst)
 		if err == nil && !exists {
 			err = checkInterruptedSave(dst)
-			if err == nil && !done {
-				err = migrateMissingFile(name, dst)
-			}
 		}
 		if err != nil {
-			// An unreadable source must not become an empty, writable store.
 			s.errs[name] = fmt.Errorf("LiteRedis %s: %w", name, err)
 		}
 	}
-	if !done && len(s.errs) == 0 {
-		return AtomicWriteFile(marker, []byte("1\n"), 0600)
-	}
-	return nil
+	return s
 }
 
 func checkInterruptedSave(path string) error {
@@ -153,54 +111,15 @@ func checkInterruptedSave(path string) error {
 	return err
 }
 
-func migrateMissingFile(name, dst string) error {
-	legacy, err := os.UserConfigDir()
-	if err != nil || !filepath.IsAbs(legacy) {
-		return errors.New("无法确定原配置目录")
-	}
-	src := filepath.Join(legacy, "LiteRedis", name)
-	if name == "connections.json" {
-		// Coordinate with a running old version without creating or copying its lock.
-		unlock, err := lockConfigFile(src+".lock", false)
-		if err == nil {
-			defer unlock()
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
-	exists, err := regularFileExists(src)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return checkInterruptedSave(src)
-	}
-	input, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	if err := copyMissingFile(input, dst); err != nil {
-		return fmt.Errorf("migration from %s failed: %w", src, err)
-	}
-	return nil
-}
-
 // CreateTokenIfMissing lets concurrent first launches agree on one token.
-func CreateTokenIfMissing(path, token string) error {
-	return copyMissingFile(bytes.NewBufferString(token+"\n"), path)
-}
-
-func copyMissingFile(input io.Reader, dst string) error {
-	// Stage on the destination volume. The source and destination never share
-	// an inode, and a concurrently created destination takes precedence.
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".migrate-*")
+func CreateTokenIfMissing(dst, token string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".api-token-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if _, err := io.Copy(tmp, input); err != nil {
+	if _, err := tmp.WriteString(token + "\n"); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -208,15 +127,6 @@ func copyMissingFile(input io.Reader, dst string) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return err
-	}
-	if filepath.Base(dst) == "connections.json" {
-		data, err := os.ReadFile(tmp.Name())
-		if err != nil {
-			return err
-		}
-		if err := decodeConfig(data, &ConfigStore{}); err != nil {
-			return fmt.Errorf("invalid legacy configuration; original preserved: %w", err)
-		}
 	}
 	err = publishMissingFile(tmp.Name(), dst)
 	if errors.Is(err, os.ErrExist) {

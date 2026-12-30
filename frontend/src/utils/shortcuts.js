@@ -2,22 +2,23 @@
 const escapeHandlers = []
 let installed = false
 
-// registerEscapeHandler 在浮层打开时登记，返回注销函数；Esc 时只触发最后登记的那个
-export function registerEscapeHandler(handler) {
+// Esc 只交给最上层。多选等工作区操作排在所有浮层之后。
+export function registerEscapeHandler(handler, { fallback = false } = {}) {
   if (typeof handler !== 'function') return () => {}
   const entry = { handler }
-  escapeHandlers.push(entry)
+  if (fallback) escapeHandlers.unshift(entry)
+  else escapeHandlers.push(entry)
   return () => {
     const index = escapeHandlers.indexOf(entry)
     if (index >= 0) escapeHandlers.splice(index, 1)
   }
 }
 
-function runTopEscapeHandler() {
+function runTopEscapeHandler(event) {
   const entry = escapeHandlers[escapeHandlers.length - 1]
   if (!entry) return false
   try {
-    entry.handler()
+    return entry.handler(event) !== false
   } catch (e) {
     // 关闭回调出错不应该阻塞按键处理
   }
@@ -46,7 +47,7 @@ export function installGlobalShortcuts() {
       return
     }
     if (event.key === 'Escape') {
-      if (runTopEscapeHandler()) {
+      if (runTopEscapeHandler(event)) {
         event.preventDefault()
       }
     }

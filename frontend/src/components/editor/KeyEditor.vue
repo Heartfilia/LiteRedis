@@ -1,5 +1,6 @@
 <template>
   <div class="key-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
+    <KeyTabs v-if="workspaceStore.keyTabs.length" />
     <!-- 未选中 key -->
     <div v-if="!selectedKey" class="empty-state workspace-start">
       <UiIcon v-if="workspaceStore.activeConnID" name="key" :size="36" />
@@ -62,12 +63,12 @@
           >
             <UiIcon name="clock" :size="13" /> TTL <span v-if="liveTTL === -1">∞</span><span v-else-if="liveTTL != null && liveTTL >= 0">{{ liveTTL }}s</span>
           </button>
-          <span v-if="activeReadOnly" class="readonly-chip" :title="t('keyEditor.readOnlyHint')">🔒</span>
+          <span v-if="activeReadOnly" class="readonly-chip" :title="readOnlyHint">🔒</span>
         </div>
         <div class="key-actions">
           <button
             class="btn-tiny icon-btn top-action-btn"
-            :title="activeReadOnly ? t('keyEditor.readOnlyHint') : t('keyEditor.rename')"
+            :title="activeReadOnly ? readOnlyHint : t('keyEditor.rename')"
             :disabled="activeReadOnly || renamePending"
             @click="startRename"
           >
@@ -164,30 +165,27 @@
       </div>
 
       <!-- 保护模式提示：写操作会被后端拒绝，先说明原因 -->
-      <div v-if="activeReadOnly" class="readonly-banner">
+      <div v-if="connectionReadOnly" class="readonly-banner">
         🔒 {{ t('keyEditor.readOnlyBanner') }}
       </div>
 
-      <!-- Value 编辑器（按类型分发） -->
-      <div class="editor-body">
-        <div v-if="keyValueRefreshing && keyValue.type === 'list'" class="refresh-overlay">
-          <div class="refresh-overlay-chip">
-            <div class="spinner refresh-spinner"></div>
-            <span>{{ t('keyEditor.loading') }}</span>
-          </div>
-        </div>
-        <StringEditor v-if="keyValue.type === 'string'" :keyValue="keyValue" />
-        <HashEditor   v-else-if="keyValue.type === 'hash'"   :keyValue="keyValue" />
-        <ListEditor   v-else-if="keyValue.type === 'list'"   :keyValue="keyValue" />
-        <SetEditor    v-else-if="keyValue.type === 'set'"    :keyValue="keyValue" />
-        <ZSetEditor   v-else-if="keyValue.type === 'zset'"   :keyValue="keyValue" />
-        <StreamEditor v-else-if="keyValue.type === 'stream'" :keyValue="keyValue" />
-        <div v-else class="empty-state">{{ t('keyEditor.unsupportedType', { type: keyValue.type }) }}</div>
-      </div>
     </template>
 
     <div v-else class="empty-state">
       <button class="btn-retry" @click="refreshKey">{{ t('keyEditor.reload') }}</button>
+    </div>
+
+    <!-- Keep the other editors mounted even while the selected tab loads or fails. -->
+    <div v-for="tab in loadedTabs" :key="tab.id" v-show="tab === workspaceStore.activeKeyTab && !keyValueError && !keyValueLoading"
+      class="editor-body" role="tabpanel" :aria-labelledby="`key-tab-${tab.id}`" :id="`key-panel-${tab.id}`"
+      :inert="tab !== workspaceStore.activeKeyTab || tab.refreshing || !!workspaceStore._requestTokens.switchDB">
+      <div v-if="tab === workspaceStore.activeKeyTab && keyValueRefreshing" class="refresh-overlay">
+        <div class="refresh-overlay-chip">
+          <div class="spinner refresh-spinner"></div>
+          <span>{{ t('keyEditor.loading') }}</span>
+        </div>
+      </div>
+      <KeyTabPane :tab="tab" />
     </div>
   </div>
 </template>
@@ -201,12 +199,8 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { getTypeColor } from '../../utils/typeColors.js'
-import StringEditor from './StringEditor.vue'
-import HashEditor from './HashEditor.vue'
-import ListEditor from './ListEditor.vue'
-import SetEditor from './SetEditor.vue'
-import ZSetEditor from './ZSetEditor.vue'
-import StreamEditor from './StreamEditor.vue'
+import KeyTabs from './KeyTabs.vue'
+import KeyTabPane from './KeyTabPane.vue'
 import KeyCompare from './KeyCompare.vue'
 import TTLEditor from '../common/TTLEditor.vue'
 import InlineDeleteConfirm from '../common/InlineDeleteConfirm.vue'
@@ -221,6 +215,7 @@ const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
 const selectedKey = computed(() => workspaceStore.selectedKey)
+const loadedTabs = computed(() => workspaceStore.keyTabs.filter(tab => tab.value))
 const showCompare = ref(false)
 watch([selectedKey, () => workspaceStore.activeConnID, () => workspaceStore.currentDB], () => {
   showCompare.value = false
@@ -269,7 +264,9 @@ const renamingKey = ref(false)
 const newKeyName = ref('')
 const renameMsg = ref('')
 // 保护模式：后端会拒绝写操作，界面同步禁用，避免点了才报错
-const activeReadOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
+const connectionReadOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
+const activeReadOnly = computed(() => connectionReadOnly.value || !!keyValue.value?.listStart)
+const readOnlyHint = computed(() => t(connectionReadOnly.value ? 'keyEditor.readOnlyHint' : 'reliability.previewReadOnly'))
 const renamePending = computed(() => !!workspaceStore._requestTokens.renameKey)
 watch([selectedKey, () => workspaceStore.activeConnID, () => workspaceStore.currentDB, activeReadOnly], closeTTLEdit)
 const canConfirmRename = computed(() => {
@@ -305,7 +302,7 @@ async function refreshKey() {
   if (!selectedKey.value) return
   // GetValue already includes TTL and count. Replacing a list with interim
   // metadata would reset its draft before selectKey can ask for confirmation.
-  await workspaceStore.selectKey(selectedKey.value, { preserveCurrentValue: keyValue.value?.type === 'list' })
+  await workspaceStore.selectKey(selectedKey.value, { refresh: true, preserveCurrentValue: keyValue.value?.type === 'list' })
 }
 
 async function doDelete() {
@@ -357,18 +354,16 @@ function handleTTLViewportChange() {
   }
 }
 
-watch([() => keyValue.value?.ttl, keyValue, () => workspaceStore.ttlRevision], ([ttl]) => {
-  liveTTL.value = ttl ?? null
+watch([() => keyValue.value?.ttl, keyValue, () => workspaceStore.ttlRevision, () => workspaceStore.activeKeyTab?.expiresAt], ([ttl, , , expiresAt]) => {
   if (ttlTimer) { clearInterval(ttlTimer); ttlTimer = null }
-  if (typeof ttl === 'number' && ttl > 0) {
-    ttlTimer = setInterval(() => {
-      if (liveTTL.value > 0) {
-        liveTTL.value--
-      } else {
-        clearInterval(ttlTimer)
-        ttlTimer = null
-      }
-    }, 1000)
+  liveTTL.value = ttl ?? null
+  if (expiresAt && ttl > 0) {
+    const tick = () => {
+      liveTTL.value = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+      if (!liveTTL.value) { clearInterval(ttlTimer); ttlTimer = null }
+    }
+    ttlTimer = setInterval(tick, 1000)
+    tick()
   }
 }, { immediate: true })
 
@@ -393,6 +388,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .key-editor {
+  min-height: 0;
   display: flex;
   flex-direction: column;
   height: 100%;

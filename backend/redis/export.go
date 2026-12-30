@@ -37,12 +37,20 @@ func ReadKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 	return readKeyForExport(ctx, client, key, ExportMaxKeyBytes, ExportMaxKeyItems)
 }
 
+var errValueBudget = errors.New("超过导出上限")
+
 // 分页不是一致性快照：导出期间应暂停源数据写入。
 func readKeyForExport(ctx context.Context, client redis.UniversalClient, key string, maxBytes, maxItems int) (config.ExportedKey, error) {
 	info, err := exportKeyInfo(ctx, client, key)
 	if err != nil {
 		return config.ExportedKey{}, err
 	}
+	return readKeyWithInfo(ctx, client, info, maxBytes, maxItems)
+}
+
+// Callers with a stricter scope can check the live type before reading any pages.
+func readKeyWithInfo(ctx context.Context, client redis.UniversalClient, info config.RedisKey, maxBytes, maxItems int) (config.ExportedKey, error) {
+	key := info.Name
 	entry := config.ExportedKey{Key: key, Type: info.Type, TTL: info.TTL}
 	used, items := len(key), 0
 	add := func(n, count int) error {
@@ -50,7 +58,7 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 			return err
 		}
 		if n > maxBytes-used || count > maxItems-items {
-			return fmt.Errorf("key %q 超过导出上限（%d 字节 / %d 项），请拆分后重试", key, maxBytes, maxItems)
+			return fmt.Errorf("key %q %w（%d 字节 / %d 项），请拆分后重试", key, errValueBudget, maxBytes, maxItems)
 		}
 		used += n
 		items += count
@@ -60,7 +68,7 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 		return entry, err
 	}
 	if info.Count > int64(maxItems) {
-		return entry, fmt.Errorf("key %q 超过 %d 项导出上限", key, maxItems)
+		return entry, fmt.Errorf("key %q %w（%d 项）", key, errValueBudget, maxItems)
 	}
 
 	switch info.Type {
@@ -70,7 +78,7 @@ func readKeyForExport(ctx context.Context, client redis.UniversalClient, key str
 			return entry, err
 		}
 		if size > int64(ExportMaxStringBytes) || size > int64(maxBytes-used) {
-			return entry, fmt.Errorf("key %q 的字符串超过导出字节上限", key)
+			return entry, fmt.Errorf("key %q 的字符串%w（%d 字节）", key, errValueBudget, min(ExportMaxStringBytes, maxBytes-used))
 		}
 		var value strings.Builder
 		value.Grow(int(size))

@@ -185,9 +185,10 @@ const historyIndex = ref(-1)
 const draftCommand = ref('')
 const running = ref(false)
 const uncertainCommand = ref(false)
-const unregisterEditor = registerEditorGuard(Symbol('console'), () => ({ dirty: uncertainCommand.value && !!command.value, saving: running.value, discard: () => { command.value = ''; uncertainCommand.value = false } }))
+const consoleId = Symbol('console')
+const unregisterEditor = registerEditorGuard(consoleId, () => ({ dirty: uncertainCommand.value && !!command.value, saving: running.value, discard: () => { command.value = ''; uncertainCommand.value = false } }), consoleId)
 onBeforeUnmount(unregisterEditor)
-async function closeConsole() { if (await confirmDiscardEdits()) emit('close') }
+async function closeConsole() { if (await confirmDiscardEdits({ editorId: consoleId })) emit('close') }
 const consoleOutputRef = ref(null)
 const consoleInputRef = ref(null)
 let refreshTimer = null
@@ -372,7 +373,9 @@ function focusConsoleInput() {
 function queueConsoleRefocus(event) {
   const target = event.target
   if (!(target instanceof HTMLElement)) return
+  if (refocusTimer) clearTimeout(refocusTimer)
   if (
+    target.closest('.console-templates') ||
     target.closest('.overview-close') ||
     target.closest('.console-entry') ||
     target.closest('.console-result') ||
@@ -382,11 +385,9 @@ function queueConsoleRefocus(event) {
     return
   }
 
-  if (refocusTimer) {
-    clearTimeout(refocusTimer)
-  }
   refocusTimer = window.setTimeout(() => {
-    focusConsoleInput()
+    refocusTimer = null
+    if (!document.activeElement?.closest('.console-templates')) focusConsoleInput()
   }, 0)
 }
 

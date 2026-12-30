@@ -1,12 +1,11 @@
 <template>
-  <form class="ttl-form" novalidate @submit.prevent="submit" @keydown.esc.stop.prevent="cancel">
-    <div class="ttl-heading">
+  <form class="ttl-form" novalidate @submit.prevent="submit" @keydown.esc.stop="!batch && cancel()">
+    <div v-if="!batch" class="ttl-heading">
       <strong>{{ t('keyTree.batchTTL') }}</strong>
-      <span v-if="batch">{{ t('keyTree.selectedCount', { n: count }) }}</span>
-      <span v-else-if="initialSeconds >= 0">{{ labels.current }} {{ initialSeconds }} s</span>
+      <span v-if="initialSeconds >= 0">{{ labels.current }} {{ initialSeconds }} s</span>
       <span v-else-if="initialSeconds === -1">{{ labels.current }} {{ t('keyEditor.permanent') }}</span>
     </div>
-    <fieldset :disabled="saving">
+    <fieldset :disabled="saving || disabled">
       <div class="ttl-modes">
         <button v-for="(title, id) in labels.modes" :key="id" type="button"
           :aria-pressed="mode === id" @click="mode = id">{{ title }}</button>
@@ -25,14 +24,29 @@
         </div>
       </template>
       <template v-else-if="mode === 'at'">
-        <input v-model="localTime" type="datetime-local" step="1" :aria-label="labels.local" />
+        <div class="ttl-at">
+          <label>{{ labels.date }}
+            <input v-model="localDate" type="date" />
+          </label>
+          <div class="ttl-time" role="group" :aria-label="labels.time">
+            <span>{{ labels.time }}</span>
+            <div class="clock-fields" @paste="pasteClock">
+              <template v-for="(part, i) in labels.parts" :key="i">
+                <span v-if="i" aria-hidden="true">:</span>
+                <input v-model="clock[i]" type="text" autocomplete="off" inputmode="numeric" maxlength="2"
+                  :aria-label="part" :placeholder="['HH', 'MM', 'SS'][i]" @focus="$event.target.select()"
+                  @click="$event.target.select()" @input="advanceClock($event, i)" @blur="padClock(i)" />
+              </template>
+            </div>
+          </div>
+        </div>
         <span>{{ labels.local }}</span>
       </template>
       <span v-else>{{ labels.persist }}</span>
       <div v-if="error" class="ttl-error" role="alert">{{ error }}</div>
       <div class="ttl-actions">
         <button type="button" :class="batch ? 'more-btn ghost' : 'ttl-popover-btn'" @click="cancel">{{ t('keyEditor.cancel') }}</button>
-        <button type="submit" :class="batch ? 'more-btn' : 'ttl-popover-btn'">{{ t(saving ? 'keyEditor.saving' : 'keyTree.confirm') }}</button>
+        <button type="submit" :class="batch ? 'more-btn' : 'ttl-popover-btn'">{{ submitLabel }}</button>
       </div>
     </fieldset>
   </form>
@@ -48,7 +62,7 @@ import { useConnectionsStore } from '../../stores/connections.js'
 const props = defineProps({
   initialSeconds: { type: Number, default: -2 },
   batch: Boolean,
-  count: { type: Number, default: 1 },
+  disabled: Boolean,
   save: { type: Function, required: true },
 })
 const emit = defineEmits(['close'])
@@ -56,6 +70,7 @@ const { t, lang } = useI18n()
 const connectionsStore = useConnectionsStore()
 const labels = computed(() => lang.value === 'en' ? {
   current: 'Current:', modes: { relative: 'Duration', at: 'Date & time', permanent: 'Permanent' },
+  date: 'Date', time: 'Time (24h)', parts: ['Hour', 'Minute', 'Second'],
   unit: 'Unit', units: { s: 'Seconds', m: 'Minutes', h: 'Hours', d: 'Days' }, short: { m: 'm', h: 'h', d: 'd' },
   local: 'Local time · converted to seconds on submit', persist: 'Remove the expiry and keep the data.',
   invalid: 'Enter a positive whole number (up to 9,223,372,036 seconds).',
@@ -63,6 +78,7 @@ const labels = computed(() => lang.value === 'en' ? {
   partial: 'Not all TTL updates were confirmed. Refresh to verify before retrying.',
 } : {
   current: '当前：', modes: { relative: '相对时间', at: '指定时间', permanent: '永久有效' },
+  date: '日期', time: '时间（24 小时制）', parts: ['时', '分', '秒'],
   unit: '单位', units: { s: '秒', m: '分钟', h: '小时', d: '天' }, short: { m: '分', h: '时', d: '天' },
   local: '本地时间，提交时换算为剩余秒数', persist: '移除过期时间，保留数据。',
   invalid: '请输入正整数，最多 9,223,372,036 秒。',
@@ -73,21 +89,51 @@ const presets = [['1', 'm'], ['5', 'm'], ['30', 'm'], ['1', 'h'], ['1', 'd'], ['
 const mode = ref('relative')
 const amount = ref(props.initialSeconds > 0 ? String(props.initialSeconds) : '')
 const unit = ref('s')
-const localTime = ref('')
+// Keep the native calendar confined to the date. WebViews differ in whether
+// their native time picker exposes seconds, so use a 24-hour numeric clock.
+const localDate = ref('')
+const clock = ref(['', '', '00'])
+const localTime = computed(() => {
+  if (!clock.value.every(part => /^\d{1,2}$/.test(part))) return ''
+  return `${localDate.value}T${clock.value.map(part => part.padStart(2, '0')).join(':')}`
+})
 const amountInput = ref(null)
 const saving = ref(false)
+const submitLabel = computed(() => props.batch
+  ? t(saving.value || props.disabled ? 'keyTree.prefixChecking' : 'keyTree.prefixCheck')
+  : t(saving.value ? 'keyEditor.saving' : 'keyTree.confirm'))
 const error = ref('')
 let closed = false
 onMounted(() => amountInput.value?.select())
 onBeforeUnmount(() => { closed = true })
-watch([mode, amount, unit, localTime], () => { error.value = '' })
+watch([mode, amount, unit, localDate, clock], () => { error.value = '' }, { deep: true })
+
+function padClock(i) {
+  if (/^\d$/.test(clock.value[i])) clock.value[i] = '0' + clock.value[i]
+}
+
+function advanceClock(event, i) {
+  if (event.isComposing || event.inputType !== 'insertText' || i === 2) return
+  const input = event.target
+  if (/^\d{2}$/.test(input.value) && Number(input.value) <= (i === 0 ? 23 : 59)) {
+    input.parentElement.querySelectorAll('input')[i + 1].focus()
+  }
+}
+
+function pasteClock(event) {
+  const text = event.clipboardData?.getData('text/plain')?.trim()
+  if (!text || /^\d{1,2}$/.test(text)) return
+  event.preventDefault()
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text)
+  if (match) clock.value = [match[1].padStart(2, '0'), match[2], match[3] ?? '00']
+}
 
 function cancel() {
   if (!saving.value) emit('close')
 }
 
 async function submit() {
-  if (saving.value) return
+  if (saving.value || props.disabled) return
   const draft = { mode: mode.value, amount: amount.value, unit: unit.value, localTime: localTime.value }
   const invalid = mode.value === 'at' ? labels.value.invalidTime : labels.value.invalid
   const seconds = resolveTTL(draft)
@@ -141,6 +187,19 @@ fieldset { display: grid; gap: 10px; padding: 0; margin: 0; min-width: 0; border
   font: inherit;
 }
 .ttl-form input { width: 100%; }
+.ttl-at { display: grid; grid-template-columns: minmax(0, 1fr) minmax(116px, .9fr); gap: 10px; }
+.ttl-at label, .ttl-time { display: grid; min-width: 0; gap: 5px; }
+.ttl-at input[type=date] { padding: 0 5px; }
+.clock-fields {
+  display: flex; align-items: center; justify-content: space-evenly; padding: 0 3px; height: 29px;
+  background: var(--surface-raised); border: 1px solid var(--surface-border); border-radius: var(--radius-sm);
+}
+.clock-fields:focus-within { border-color: var(--ui-accent); box-shadow: var(--ui-focus); }
+.clock-fields input {
+  flex: 1; max-width: 44px; height: 23px; padding: 0; border: 0; text-align: center;
+  font: 13px var(--ui-code); font-variant-numeric: tabular-nums;
+}
+.clock-fields input:focus { outline: none; background: var(--ui-selected); }
 .ttl-form select { flex: 0 0 94px; }
 .ttl-form button { white-space: nowrap; cursor: pointer; }
 .ttl-form button:hover:not(:disabled) { border-color: #60a5fa; }

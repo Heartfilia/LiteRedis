@@ -4,6 +4,8 @@
  */
 
 import { guardedWrite } from '../utils/writeSafety.js'
+import { runKeyBatches } from '../utils/batchExecution.js'
+import { resolveTTL } from '../utils/ttl.js'
 
 const writes = new Set(['DeleteKey', 'RenameKey', 'SetTTL', 'SetString', 'CreateKey', 'HSet', 'HDel', 'LPush', 'RPush', 'LSet', 'LRem', 'SAdd', 'SRem', 'RenameSetMember', 'ZAdd', 'ZRem', 'RenameZSetMember', 'BatchDeleteKeys', 'BatchSetKeysTTL', 'BatchRenamePrefix', 'ExecuteRedisCommand', 'ExecuteRedisCommandForce'])
 const wholeConnectionWrites = new Set(['RenameKey', 'BatchDeleteKeys', 'BatchSetKeysTTL', 'BatchRenamePrefix', 'ExecuteRedisCommand', 'ExecuteRedisCommandForce'])
@@ -81,12 +83,31 @@ export const getLocalAPIInfo = () => callGo('GetLocalAPIInfo')
 export const regenerateLocalAPIToken = () => callGo('RegenerateLocalAPIToken')
 
 // ===== Key 操作 =====
+export const searchLoadedValues = (connID, db, version, request) => callGo('SearchLoadedValues', connID, db, version, request)
+export const cancelValueSearch = id => callGo('CancelValueSearch', id)
 export const scanKeys = (connID, pattern, count, cursor) => callGo('ScanKeys', connID, pattern, count, cursor)
 export const getKeyInfo = (connID, key) => callGo('GetKeyInfo', connID, key)
 export const deleteKey = (connID, key) => callGo('DeleteKey', connID, key)
-export const batchDeleteKeys = (connID, keys) => callGo('BatchDeleteKeys', connID, keys)
-export const batchSetKeysTTL = (connID, keys, ttl) => callGo('BatchSetKeysTTL', connID, keys, ttl)
-export const batchRenamePrefix = (connID, keys, oldPrefix, newPrefix) => callGo('BatchRenamePrefix', connID, keys, oldPrefix, newPrefix)
+export const previewBatchKeys = (connID, keys, db, updatedAt) => callGo('PreviewBatchKeys', connID, keys, db, updatedAt)
+export const previewRenamePrefix = (connID, keys, oldPrefix, newPrefix, mode, db, updatedAt) =>
+  callGo('PreviewRenamePrefix', connID, keys, oldPrefix, newPrefix, mode, db, updatedAt)
+// Keep one connection-wide guard across the entire run, including gaps between
+// pipelines. Each call independently checks the saved profile and session DB.
+export function executeKeyBatches(connID, keys, operation, db, updatedAt, controls) {
+  const { action, oldPrefix, newPrefix, mode, ttl } = operation
+  const method = { rename: 'BatchRenamePrefix', delete: 'BatchDeleteKeys', ttl: 'BatchSetKeysTTL' }[action]
+  return guardedWrite(method, [connID], () => runKeyBatches(keys, batch => {
+    const args = []
+    if (action === 'rename') args.push(oldPrefix, newPrefix, mode)
+    if (action === 'ttl') {
+      const seconds = resolveTTL(ttl)
+      if (seconds === null) return { success: false, code: 'invalid_ttl' }
+      args.push(seconds)
+      controls.onTTL(batch, seconds)
+    }
+    return window.go.main.App[method](connID, batch, ...args, db, updatedAt)
+  }, controls), true)
+}
 export const renameKey = (connID, oldKey, newKey) => callGo('RenameKey', connID, oldKey, newKey)
 export const setTTL = (connID, key, ttl) => callGo('SetTTL', connID, key, ttl)
 export const dbSize = (connID) => callGo('DBSize', connID)
@@ -135,6 +156,10 @@ export const completeOnboarding = () => callGo('CompleteOnboarding')
 export const getCommandHistory = () => callGo('GetCommandHistory')
 export const pushCommandHistory = (command) => callGo('PushCommandHistory', command)
 export const clearCommandHistory = () => callGo('ClearCommandHistory')
+
+// ===== 本地操作记录 =====
+export const getOperationRecords = (query = {}) => callGo('GetOperationRecords', query)
+export const clearOperationRecords = () => callGo('ClearOperationRecords')
 
 // ===== 配置导出 / 导入 =====
 export const exportConnectionsToFile = () => callGo('ExportConnectionsToFile')

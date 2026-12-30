@@ -49,7 +49,7 @@ func TestSharedConnectionRejectsOldForms(t *testing.T) {
 }
 
 // Launch the same config package from two application directories. Keep the
-// normal home and legacy config paths in each child, including USERPROFILE on Windows.
+// normal home path in each child, including USERPROFILE on Windows.
 func TestSharedStoreTwoInstances(t *testing.T) {
 	if role := os.Getenv("LITEREDIS_STORE_INSTANCE"); role != "" {
 		in := bufio.NewScanner(os.Stdin)
@@ -158,18 +158,8 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Start with a real legacy store and two processes crossing the first
-	// read barrier together. Both must see the migrated source, not defaults.
-	t.Setenv("HOME", root)
-	t.Setenv("USERPROFILE", root)
-	t.Setenv("APPDATA", root)
-	t.Setenv("XDG_CONFIG_HOME", root)
-	legacy, err := os.UserConfigDir()
-	if err != nil || !strings.HasPrefix(legacy+string(os.PathSeparator), root+string(os.PathSeparator)) {
-		t.Fatal("legacy path not isolated", err)
-	}
 	old := configPath
-	configPath = filepath.Join(legacy, "LiteRedis", "connections.json")
+	configPath = filepath.Join(root, ".literedis", "config", "connections.json")
 	t.Cleanup(func() { configPath = old })
 	if err := os.MkdirAll(filepath.Dir(configPath), 0700); err != nil {
 		t.Fatal(err)
@@ -181,18 +171,16 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyFile := configPath
 	a, b := start("installed"), start("portable")
 	if receive(a) != "ready" || receive(b) != "ready" {
-		t.Fatal("migration processes did not start")
+		t.Fatal("shared processes did not start")
 	}
 	resume(a)
 	resume(b)
 	path := receive(a)
-	if path != receive(b) || path != filepath.Join(root, ".literedis", "config", "connections.json") {
+	if path != receive(b) || path != configPath {
 		t.Fatalf("not using the same isolated store: %s", path)
 	}
-	configPath = path
 	resume(a)
 	resume(b)
 	if receive(a) != "loaded" || receive(b) != "loaded" {
@@ -226,11 +214,6 @@ func TestSharedStoreTwoInstances(t *testing.T) {
 	if err != nil || len(list) != 3 || !strings.HasSuffix(list[0].Name, "-edited") || list[1].Name == list[2].Name {
 		t.Fatalf("lost edit or revived deleted record: %+v, %v", list, err)
 	}
-	configPath = legacyFile
-	if original, err := ListConnections(); err != nil || len(original) != 2 || original[0].Name != "shared" {
-		t.Fatal("post-migration saves changed the legacy store", err)
-	}
-	configPath = path
 	holder := start("holder")
 	if receive(holder) != "ready" {
 		t.Fatal("lock holder did not start")

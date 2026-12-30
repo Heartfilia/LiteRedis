@@ -1,6 +1,7 @@
 <template>
   <div class="set-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <MemberLocation :location="location" :editing="expandShow" />
     <div class="toolbar">
       <button class="btn-add" :disabled="readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addMember')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
@@ -60,10 +61,10 @@
     <div ref="setWrapRef" class="set-wrap">
       <div v-if="vTopPad" :style="{ height: vTopPad + 'px' }" aria-hidden="true"></div>
       <template v-for="(m, idx) in displayMembers" :key="m">
-      <div v-if="idx >= vStart && idx < vEnd" class="set-item" data-vrow>
+      <div v-if="idx >= vStart && idx < vEnd" class="set-item" data-vrow :class="{ 'value-hit': mark?.index === idx }">
         <span class="num-badge" @click="openExtractMenu($event, rawMembers.indexOf(m))" @contextmenu.prevent="openExtractMenu($event, rawMembers.indexOf(m))">{{ idx + 1 }}</span>
         <span class="member-val">
-          <span class="val-preview">{{ m }}</span>
+          <span class="val-preview"><ValueMark v-if="mark?.index === idx" :parts="mark" /><template v-else>{{ m }}</template></span>
         </span>
         <div class="item-actions">
           <button class="btn-tiny" :class="{ copied: copiedMember === m + idx }" @click="copyMember(m, idx)">{{ copiedMember === m + idx ? '✓' : t('keyEditor.copy') }}</button>
@@ -127,6 +128,9 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
+import { useRowLocation } from './useValueLocation.js'
+import MemberLocation from './MemberLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { registerEditorGuard } from '../../utils/editSafety.js'
 import { sAdd, sRem, renameSetMember, searchValue, getValue } from '../../api/wails.js'
@@ -248,10 +252,11 @@ const displayMembers = computed(() => sortedMembers.value)
 
 // 长列表窗口化：超过 120 行时只渲染可视区附近的行
 const setWrapRef = ref(null)
-const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad } = useRowVirtualizer({
+const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad, reveal } = useRowVirtualizer({
   containerRef: setWrapRef,
   count: computed(() => displayMembers.value?.length || 0),
 })
+const { location, mark } = useRowLocation(props, { items: displayMembers, container: setWrapRef, reveal, hasMore, searchResults })
 
 const lastKey = ref('')
 function persistSearchState(key = props.keyValue?.key || lastKey.value) {
@@ -282,7 +287,6 @@ watch(canToggleFuzzy, (enabled) => {
 
 onBeforeUnmount(() => {
   requestGuard.invalidateAll()
-  persistSearchState()
 })
 
 watch(() => props.keyValue, (kv) => {

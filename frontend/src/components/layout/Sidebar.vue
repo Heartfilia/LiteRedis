@@ -958,7 +958,7 @@ async function handleConnect(conn) {
   const result = await connectionsStore.connect(conn.id)
   if (result?.cancelled || result?.message === 'connecting') return
   if (result.success) {
-    const restored = await workspaceStore.setActiveConn(conn.id, conn.name, result.init_db || 0)
+    const restored = await workspaceStore.setActiveConn(conn.id, conn.name, result.init_db || 0, { reconnect: true })
     if (restored === null) return
     workspaceStore.keyValueError = null
     workspaceStore.keyValueLoading = false

@@ -94,29 +94,38 @@ export function projectKeySession(source, filter, flat) {
   return { ...source, keys, treeData, loadedCount: loaded.length }
 }
 
-// Explicit, bounded snapshots only: no SCAN, no reading values, no background
-// pagination. Do not publish a partial snapshot after a failure or cancellation.
-export async function inspectLoadedKeys(store, signal, onProgress) {
-  const { activeConnID, currentDB, keyFilterScope, displaySessions } = store
-  const names = [...new Set(displaySessions.flatMap(session => session.keys.map(key => key.name)))]
-  const stale = () => signal.aborted || store.keyFilterScope !== keyFilterScope ||
-    store.displaySessions.some((session, i) => session !== displaySessions[i])
+// SCAN includes type and TTL, but not reliable size or element counts.
+export function needsKeyMeasurements(filter) {
+  return filter && (['size', 'count'].includes(filter.sort) ||
+    ['sizeMin', 'sizeMax', 'countMin', 'countMax'].some(field => Number.isFinite(filter[field])))
+}
+
+// Measure only the supplied rows. Never scan ahead or publish partial batches.
+export async function measureKeyRows(activeConnID, currentDB, keys, stale, onProgress) {
+  const names = [...new Set(keys.map(key => key.name))]
   const measurements = new Map()
   for (let i = 0; i < names.length; i += 500) {
-    if (stale()) return false
+    if (stale()) return null
     const batch = names.slice(i, i + 500)
     const result = await window.go.main.App.InspectLoadedKeys(activeConnID, currentDB, batch)
-    if (stale()) return false
+    if (stale()) return null
     if (!Array.isArray(result) || result.length !== batch.length) throw new Error('Incomplete metadata')
     for (const row of result) measurements.set(row.name, row)
     if (!batch.every(name => measurements.has(name))) throw new Error('Unexpected key names')
-    onProgress(i + batch.length, names.length)
+    onProgress?.(i + batch.length, names.length)
   }
-  if (stale()) return false
+  return rows => rows.map(key => measurements.get(key.name)).filter(row => row.type !== 'none' && row.ttl !== -2)
+}
+
+export async function inspectLoadedKeys(store, signal, onProgress) {
+  const { activeConnID, currentDB, keyFilterScope, displaySessions } = store
+  const stale = () => signal.aborted || store.keyFilterScope !== keyFilterScope ||
+    store.displaySessions.some((session, i) => session !== displaySessions[i])
+  const measured = await measureKeyRows(activeConnID, currentDB, displaySessions.flatMap(s => s.keys), stale, onProgress)
+  if (!measured || stale()) return false
   store.searchSessions = store.searchSessions.map(session => {
     if (!displaySessions.includes(session)) return session
-    const keys = session.keys.map(key => measurements.get(key.name))
-      .filter(row => row.type !== 'none' && row.ttl !== -2)
+    const keys = measured(session.keys)
     return { ...session, keys, treeData: buildKeyTree(keys) }
   })
   store.pruneFilteredSelection()

@@ -6,7 +6,7 @@
       <span>{{ t('keyTree.waiting') }}</span>
     </div>
     <template v-else>
-      <KeySearchBar />
+      <KeySearchBar v-model:panel="searchPanel" />
       <div v-if="exporting" class="batch-bar" role="status">
         <span class="batch-info">{{ t('keyTree.exporting') }}</span>
         <button class="batch-btn" @click="cancelExport">{{ t('sidebar.cancel') }}</button>
@@ -15,7 +15,7 @@
       <SearchTabs v-if="!workspaceStore.keepPrevSearch && !showClusterEmptyHint" />
 
       <div
-        v-if="favoriteKeys.length || recentKeyList.length"
+        v-if="!showValues && (favoriteKeys.length || recentKeyList.length)"
         class="shortcut-block"
         :class="{ 'is-collapsed': shortcutsCollapsed }"
       >
@@ -50,7 +50,7 @@
             v-kbd-row="{ tabindex: 0 }"
             :class="['shortcut-row', { active: workspaceStore.selectedKey === item }]"
             :title="item"
-            @click="workspaceStore.selectKey(item)"
+            @click="workspaceStore.selectKey(item, { pin: $event.detail > 1 || $event.metaKey || $event.ctrlKey })"
           >
             <span class="shortcut-star active" @click.stop="workspaceStore.toggleFavorite(item)">★</span>
             <span class="shortcut-name">{{ item }}</span>
@@ -63,7 +63,7 @@
             v-kbd-row="{ tabindex: 0 }"
             :class="['shortcut-row', { active: workspaceStore.selectedKey === item }]"
             :title="item"
-            @click="workspaceStore.selectKey(item)"
+            @click="workspaceStore.selectKey(item, { pin: $event.detail > 1 || $event.metaKey || $event.ctrlKey })"
           >
             <span
               class="shortcut-star"
@@ -79,7 +79,8 @@
         </div>
       </div>
 
-      <div class="tree-content">
+      <ValueSearchPanel v-if="showValues" @close="searchPanel = ''" />
+      <div v-show="!showValues" class="tree-content">
         <div v-if="!workspaceStore.keepPrevSearch && session?.error" class="scan-error" role="alert">{{ session.error }}</div>
         <div v-if="showClusterEmptyHint" class="empty-state cluster-empty-state">
           <div class="cluster-empty-title">{{ t('keyTree.clusterEmptyTitle') }}</div>
@@ -88,7 +89,7 @@
         <!-- 合并模式：keepPrevSearch = true -->
         <template v-else-if="workspaceStore.keepPrevSearch">
           <div v-if="displaySessions.length === 0" class="empty-state">{{ t('keyTree.searchHint') }}</div>
-          <div v-else class="merged-scroll" tabindex="0" data-kb-container @keydown="onTreeKeydown">
+          <div v-else ref="mergedScrollRef" class="merged-scroll" tabindex="0" data-kb-container @keydown="onTreeKeydown">
             <div v-for="sess in displaySessions" :key="sess.id" class="search-section">
               <div class="search-section-header">
                 <span class="section-pattern">🔍 {{ sess.pattern }}</span>
@@ -114,7 +115,7 @@
                   class="btn-load-more"
                   :class="{ loading: sess.loading }"
                   :title="t('keyTree.loadMore')"
-                  :disabled="sess.loading"
+                  :disabled="sess.loading || !!workspaceStore._requestTokens.refreshKeys"
                   @click="workspaceStore.loadMoreKeys(sess.id)"
                 >
                   <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -150,13 +151,13 @@
       <div v-if="workspaceStore.selectionMode" class="batch-bar">
         <span class="batch-info">{{ t('keyTree.selectedCount').replace('{n}', workspaceStore.selectedKeys.length) }}</span>
         <span v-if="readOnly" class="batch-readonly">🔒</span>
-        <button class="batch-btn" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openBatchDelete">
+        <button class="batch-btn" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openBatch($event, 'delete')">
           {{ t('keyTree.batchDelete') }}
         </button>
-        <button class="batch-btn" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openBatchTTL">
+        <button class="batch-btn" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openBatch($event, 'ttl')">
           {{ t('keyTree.batchTTL') }}
         </button>
-        <button class="batch-btn" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openMoreMenu">
+        <button class="batch-btn" :aria-label="t('keyEditor.more')" :aria-expanded="showMoreActions" :disabled="readOnly || !workspaceStore.selectedKeys.length" @click.stop="openBatch($event, 'more')">
           ⋯
         </button>
       </div>
@@ -184,8 +185,12 @@
               </svg>
             </button>
             <button
+              ref="selectionToggle"
+              v-if="!showValues"
               class="tree-bulk-btn"
               :class="{ active: workspaceStore.selectionMode }"
+              :aria-pressed="workspaceStore.selectionMode"
+              :aria-keyshortcuts="workspaceStore.selectionMode ? 'Escape' : undefined"
               type="button"
               :title="t('keyTree.multiSelect')"
               @click="workspaceStore.toggleSelectionMode()"
@@ -227,7 +232,7 @@
             class="btn-load-more"
             :class="{ loading: session?.loading }"
             :title="t('keyTree.loadMore')"
-            :disabled="session?.loading"
+            :disabled="session?.loading || !!workspaceStore._requestTokens.refreshKeys"
             @click="workspaceStore.loadMoreKeys(session.id)"
           >
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -244,54 +249,32 @@
     </template>
 
     <Teleport to="body">
-      <div v-if="moreMenu.visible" class="more-menu-backdrop" @mousedown.self="closeMoreMenu">
+      <div v-if="showMoreActions" class="more-menu-backdrop" @mousedown.self.prevent @click.self.stop="closeMoreMenu">
+        <div ref="morePanel" class="more-menu pop-in-up" role="group" :aria-label="t('keyEditor.more')" tabindex="-1"
+          :class="'theme-' + (settingsStore.themeMode || 'light')" :style="moreMenuStyle"
+          @click.stop @keydown.stop @keydown.esc.prevent="closeMoreMenu" @keydown.tab="trapDialogTab">
+          <button class="more-item" @click="pickMore('rename')">{{ t('keyTree.batchRename') }}</button>
+          <button class="more-item" @click="pickMore('json')">{{ t('keyTree.exportJson') }}</button>
+          <button class="more-item" @click="pickMore('commands')">{{ t('keyTree.exportCommands') }}</button>
+          <div class="more-divider" />
+          <button class="more-item" @click="pickMore('copy')">{{ t('keyTree.copyTo') }}</button>
+          <div class="more-divider" />
+          <button class="more-item" @click="exitSelection">{{ t('keyTree.cancelSelection') }}</button>
+        </div>
+      </div>
+      <Transition name="batch-layer" @before-leave="disableLeavingPanel" @after-leave="restoreBatchFocus">
+      <BatchKeyDialog v-if="batchAction" :key="batchAction" :action="batchAction" @close="batchAction = ''" />
+      <div v-else-if="moreMenu.visible && moreMenu.mode === 'copy'" class="more-menu-backdrop" @mousedown.self.prevent @click.stop>
         <div
-          class="more-menu pop-in-up"
+          ref="morePanel" class="more-menu" role="dialog" aria-modal="true" aria-labelledby="batch-menu-copy" tabindex="-1"
           :class="'theme-' + (settingsStore.themeMode || 'light')"
-          :style="{ left: moreMenu.x + 'px', top: moreMenu.y + 'px' }"
-          @mousedown.stop
-          @click.stop
+          :style="moreMenuStyle"
+          @keydown.stop @keydown.tab="trapDialogTab"
         >
-          <template v-if="moreMenu.mode === 'more'">
-            <button class="more-item" @click="pickMore('rename')">{{ t('keyTree.batchRename') }}</button>
-            <button class="more-item" @click="pickMore('json')">{{ t('keyTree.exportJson') }}</button>
-            <button class="more-item" @click="pickMore('commands')">{{ t('keyTree.exportCommands') }}</button>
-            <div class="more-divider" />
-            <button class="more-item" @click="pickMore('copy')">
-              {{ t('keyTree.copyTo') }}
-            </button>
-            <div class="more-divider" />
-            <button class="more-item" @click="exitSelection">{{ t('keyTree.cancelSelection') }}</button>
-          </template>
-          <template v-else-if="moreMenu.mode === 'confirmDelete'">
-            <div class="more-title">
-              {{ t('keyTree.batchDeleteConfirm').replace('{n}', workspaceStore.selectedKeys.length) }}
-            </div>
-            <div class="more-actions">
-              <button class="more-btn danger" @click="confirmBatchDelete">{{ t('keyTree.batchDelete') }}</button>
-              <button class="more-btn ghost" @click="closeMoreMenu">{{ t('keyTree.cancelSelection') }}</button>
-            </div>
-          </template>
-          <template v-else-if="moreMenu.mode === 'ttl'">
-            <TTLEditor batch :initial-seconds="3600" :count="workspaceStore.selectedKeys.length"
-              :save="applyBatchTTL" @close="closeMoreMenu" />
-          </template>
-          <template v-else-if="moreMenu.mode === 'rename'">
-            <div class="more-title">{{ t('keyTree.batchRenameTitle').replace('{prefix}', renameFrom) }}</div>
-            <input
-              ref="renameInputRef"
-              v-model="renamePrefix"
-              class="more-input"
-              spellcheck="false"
-              @keydown.enter="applyRename"
-            />
-            <div class="more-actions">
-              <button class="more-btn" @click="applyRename">{{ t('keyTree.confirm') }}</button>
-              <button class="more-btn ghost" @click="closeMoreMenu">{{ t('keyTree.cancelSelection') }}</button>
-            </div>
-          </template>
-          <template v-else>
-            <div class="more-title">{{ t('keyTree.copyToTarget') }}</div>
+          <div class="more-title">
+            <span id="batch-menu-copy">{{ t('keyTree.copyToTarget') }}</span>
+            <button type="button" class="menu-close" :aria-label="t('keyEditor.close')" @click="closeMoreMenu">×</button>
+          </div>
             <div class="more-subtitle">{{ t('keyTree.transferLimit') }}</div>
             <template v-if="!isCluster">
               <div class="more-subtitle">{{ t('keyTree.copyToDb') }}</div>
@@ -323,34 +306,39 @@
               <span class="target-db">[{{ targetDBs[target.id] ?? '?' }}]</span>
             </button>
             <div v-if="!copyTargets.length" class="more-empty">{{ t('keyTree.copyNoTarget') }}</div>
-          </template>
         </div>
       </div>
+      </Transition>
     </Teleport>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
-import { moveRovingFocus, revealRow } from '../../utils/keyboard.js'
+import { moveRovingFocus, revealRow, trapDialogTab } from '../../utils/keyboard.js'
 import { useWorkspaceStore } from '../../stores/workspace.js'
 import { useConnectionsStore } from '../../stores/connections.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import KeySearchBar from './KeySearchBar.vue'
+import ValueSearchPanel from './ValueSearchPanel.vue'
 import SearchTabs from './SearchTabs.vue'
 import KeyTreeRow from './KeyTreeRow.vue'
+import BatchKeyDialog from './BatchKeyDialog.vue'
 import UiIcon from '../common/UiIcon.vue'
-import TTLEditor from '../common/TTLEditor.vue'
 import { findKeyAncestors, flattenVisibleRows } from '../../utils/keyTree.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
 import { exportKeysToFile, cancelKeyExport, copyKeysToConnection, copyKeysToDatabase, getDatabases, getConnectionDB, importKeysFromFile } from '../../api/wails.js'
 import { registerEscapeHandler } from '../../utils/shortcuts.js'
-import { askConfirmation } from '../../utils/confirm.js'
+import { askConfirmation, confirmation } from '../../utils/confirm.js'
 import { confirmProductionOperation } from '../../utils/productionSafety.js'
 
 const { t, lang } = useI18n()
 const workspaceStore = useWorkspaceStore()
+// A single open panel per browser. Applied filters belong to the list scope.
+const searchPanel = ref('')
+const showValues = computed(() => searchPanel.value === 'values')
+watch([() => workspaceStore.activeConnID, () => workspaceStore.currentDB, () => workspaceStore._requestEpoch], () => { searchPanel.value = '' })
 const connectionsStore = useConnectionsStore()
 const settingsStore = useSettingsStore()
 const activeConnID = computed(() => workspaceStore.activeConnID)
@@ -366,13 +354,24 @@ watch(() => workspaceStore.keyFilterScope, () => workspaceStore.applyKeyFilter(n
 watch(displaySessions, () => workspaceStore.pruneFilteredSelection())
 const activeConn = computed(() => connectionsStore.connections.find(c => c.id === activeConnID.value))
 const favoriteKeys = computed(() => workspaceStore.favoriteKeys)
-const recentKeyList = computed(() => workspaceStore.recentKeyList)
+// A new row above the tree would move the pointer to a different key between
+// the two clicks of a double-click. Defer only the recent-list layout change.
+const recentKeyList = ref(workspaceStore.recentKeyList)
+watch([() => workspaceStore.shortcutScope, () => workspaceStore.recentKeyList], ([scope, keys], [previous], clean) => {
+  if (scope !== previous) {
+    recentKeyList.value = keys
+    return
+  }
+  const timer = setTimeout(() => { recentKeyList.value = keys }, 500)
+  clean(() => clearTimeout(timer))
+})
 const favoriteKeySet = computed(() => workspaceStore.favoriteKeySet)
 const readOnly = computed(() => connectionsStore.isReadOnly(activeConnID.value))
 
 // —— 树窗口化 ——
 // 展开状态在 store 里，按当前展开情况把树压平，只渲染可视区附近的行
 const treeScrollRef = ref(null)
+const mergedScrollRef = ref(null)
 function expansionPredicate(node, depth) {
   return workspaceStore.isNodeExpanded(node.fullPath, depth)
 }
@@ -385,6 +384,11 @@ const treeVirtualizer = useRowVirtualizer({
   threshold: 150,
   overscan: 10,
 })
+watch(() => workspaceStore.keyListRevision, () => {
+  const list = mergedScrollRef.value || treeScrollRef.value
+  if (list) list.scrollTop = 0
+  treeVirtualizer.syncScroll()
+}, { flush: 'post' })
 const treeTopPad = computed(() => treeVirtualizer.topPad.value)
 const treeBottomPad = computed(() => treeVirtualizer.bottomPad.value)
 const treeWindowRows = computed(() => {
@@ -406,9 +410,14 @@ function mergedRows(source) {
 
 // 批量操作「更多」菜单：改前缀 / 导出 / 复制到其他连接
 const moreMenu = ref({ visible: false, x: 0, y: 0, mode: 'more' })
-const renamePrefix = ref('')
-const renameFrom = ref('')
-const renameInputRef = ref(null)
+const showMoreActions = computed(() => moreMenu.value.visible && moreMenu.value.mode === 'more')
+const moreMenuStyle = computed(() => ({
+  left: moreMenu.value.x + 'px', top: moreMenu.value.y + 'px', maxHeight: (moreMenu.value.y - 8) + 'px',
+}))
+const morePanel = ref(null)
+const selectionToggle = ref(null)
+const batchAction = ref('')
+let batchTrigger = null
 // 目标实例当前所在 DB，展示成 name[db]
 const targetDBs = ref({})
 // 只列出已连接的其他实例，未连接的没法直接写数据
@@ -555,7 +564,7 @@ function measureTreeRowHeight(container) {
 
 // 从命令面板 / 收藏 / 最近访问选中 key 时，展开父级目录并把它滚到可视区
 async function revealSelectedKey(key) {
-  if (!key) return
+  if (!key || showValues.value) return
   if (workspaceStore.keepPrevSearch) return
   const ancestors = findKeyAncestors(session.value?.treeData || [], key)
   if (!ancestors) return
@@ -593,21 +602,52 @@ watch(() => workspaceStore.selectedKey, (key) => {
   revealSelectedKey(key)
 })
 
-function openMoreMenu(event) {
+function openBatch(event, action) {
   if (readOnly.value || !workspaceStore.selectedKeys.length) return
-  const rect = event.currentTarget.getBoundingClientRect()
-  moreMenu.value = { visible: true, x: rect.left, y: rect.top - 8, mode: 'more' }
+  batchTrigger = event.currentTarget
+  if (action !== 'more') {
+    batchAction.value = action
+    return
+  }
+  const rect = batchTrigger.getBoundingClientRect()
+  moreMenu.value = { visible: true, x: Math.max(8, Math.min(rect.left, window.innerWidth - 348)), y: rect.top - 8, mode: 'more' }
 }
 
-function closeMoreMenu(event) {
-  if (moreMenu.value.mode === 'ttl' && event?.target?.closest?.('.confirmation-overlay')) return
+function disableLeavingPanel(mask) {
+  // Keep the backdrop intercepting clicks until fade-out finishes.
+  mask.firstElementChild?.setAttribute('inert', '')
+}
+
+function restoreBatchFocus() {
+  if (moreMenu.value.visible || batchAction.value) return
+  if (!confirmation.value && batchTrigger?.isConnected) batchTrigger.focus({ preventScroll: true })
+  batchTrigger = null
+}
+
+function closeMoreMenu() {
+  if (showMoreActions.value) nextTick(restoreBatchFocus)
   moreMenu.value.visible = false
 }
 
 function exitSelection() {
   closeMoreMenu()
-  workspaceStore.toggleSelectionMode()
+  if (workspaceStore.selectionMode) workspaceStore.toggleSelectionMode()
 }
+
+function onSelectionEscape(event) {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+  if (batchAction.value || moreMenu.value.visible || confirmation.value) return false
+  // Keep Escape available to search, inline editing and native controls.
+  const target = event.target
+  if (target?.isContentEditable || target?.matches?.('input:not([type="checkbox"]), textarea, select')) return false
+  exitSelection()
+  // A mouse click can leave the toggle focused. Escape makes that focus ring visible.
+  if (document.activeElement === selectionToggle.value) selectionToggle.value.blur()
+}
+
+watch(() => workspaceStore.selectionMode, (enabled, _, onCleanup) => {
+  if (enabled) onCleanup(registerEscapeHandler(onSelectionEscape, { fallback: true }))
+}, { immediate: true })
 
 async function loadTargetDBs() {
   const map = {}
@@ -630,41 +670,12 @@ async function pickMore(kind) {
     return
   }
   if (kind === 'rename') {
-    const keys = [...workspaceStore.selectedKeys]
-    renameFrom.value = commonKeyPrefix(keys)
-    if (!renameFrom.value) {
-      closeMoreMenu()
-      connectionsStore.showGlobalToast(t('keyTree.batchRenameInvalid'), false)
-      return
-    }
-    renamePrefix.value = renameFrom.value
-    moreMenu.value = { ...moreMenu.value, mode: 'rename' }
-    await nextTick()
-    renameInputRef.value?.focus()
-    renameInputRef.value?.select()
+    closeMoreMenu()
+    if (!readOnly.value && workspaceStore.selectedKeys.length) batchAction.value = 'rename'
     return
   }
   closeMoreMenu()
   await exportSelected(kind === 'commands' ? 'commands' : 'json')
-}
-
-async function applyRename() {
-  const nextPrefix = String(renamePrefix.value || '').trim()
-  if (!nextPrefix) {
-    connectionsStore.showGlobalToast(t('keyTree.batchRenameInvalid'), false)
-    return
-  }
-  if (nextPrefix === renameFrom.value) {
-    connectionsStore.showGlobalToast(t('keyTree.batchRenameSame'), false)
-    return
-  }
-  closeMoreMenu()
-  const result = await workspaceStore.batchRenameSelectedPrefix(renameFrom.value, nextPrefix)
-  if (result?.success) {
-    connectionsStore.showGlobalToast(t('keyTree.batchRenameOk').replace('{n}', result.affected), true)
-  } else {
-    connectionsStore.showGlobalToast(result?.message || t('keyTree.batchRenameFailed'), false)
-  }
 }
 
 async function copyToDBInput() {
@@ -769,30 +780,21 @@ async function copyTo(target) {
   }
 }
 
-// 菜单打开期间接管 Esc
-let disposeMenuEscape = null
-watch(() => moreMenu.value.visible, (visible) => {
-  if (visible) {
-    disposeMenuEscape = registerEscapeHandler(closeMoreMenu)
-    return
-  }
-  if (disposeMenuEscape) {
-    disposeMenuEscape()
-    disposeMenuEscape = null
-  }
+// Escape dismisses only the action list. The copy panel has its own close button.
+watch(() => moreMenu.value.visible && moreMenu.value.mode, (mode, _, onCleanup) => {
+  if (!mode) return
+  onCleanup(registerEscapeHandler(mode === 'more' ? closeMoreMenu : () => {}))
+  nextTick(() => morePanel.value?.focus({ preventScroll: true }))
 })
 
 onBeforeUnmount(() => {
   if (exporting.value) void cancelExport()
-  if (disposeMenuEscape) disposeMenuEscape()
   if (dbBarObserver) {
     dbBarObserver.disconnect()
     dbBarObserver = null
     dbBarObservedEl = null
   }
-  document.removeEventListener('click', closeMoreMenu)
 })
-document.addEventListener('click', closeMoreMenu)
 const clusterExactOnly = computed(() => !!activeConn.value?.is_cluster && !activeConn.value?.allow_cluster_scan)
 const showClusterEmptyHint = computed(() =>
   clusterExactOnly.value &&
@@ -806,66 +808,14 @@ const visibleTreeData = computed(() => {
   return session.value?.treeData || []
 })
 const showTreeExpandControls = computed(() =>
-  keyDisplayMode.value === 'tree' &&
+  !showValues.value && keyDisplayMode.value === 'tree' &&
   visibleTreeData.value.length > 0 &&
   !showClusterEmptyHint.value
 )
 const showBottomLoadMore = computed(() =>
-  !workspaceStore.keepPrevSearch &&
+  !showValues.value && !workspaceStore.keepPrevSearch &&
   !!session.value?.hasMore
 )
-
-// 删除 / TTL 都走菜单内的二次确认，不用浏览器原生 confirm/prompt（WebView 里不可用）
-function openBatchDelete(event) {
-  if (!workspaceStore.selectedKeys.length) return
-  const rect = event.currentTarget.getBoundingClientRect()
-  moreMenu.value = { visible: true, x: rect.left, y: rect.top - 8, mode: 'confirmDelete' }
-}
-
-function openBatchTTL(event) {
-  if (!workspaceStore.selectedKeys.length) return
-  const rect = event.currentTarget.getBoundingClientRect()
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - 314))
-  moreMenu.value = { visible: true, x: left, y: rect.top - 8, mode: 'ttl' }
-}
-
-watch([activeConnID, currentDB, readOnly, () => workspaceStore.selectedKeys], () => {
-  if (moreMenu.value.mode === 'ttl') closeMoreMenu()
-})
-
-async function confirmBatchDelete() {
-  const count = workspaceStore.selectedKeys.length
-  closeMoreMenu()
-  if (!count) return
-  const result = await workspaceStore.batchDeleteSelected()
-  if (result?.success) {
-    connectionsStore.showGlobalToast(t('keyTree.batchDeleteOk').replace('{n}', result.affected), true)
-  } else {
-    connectionsStore.showGlobalToast(result?.message || t('keyTree.batchDelete'), false)
-  }
-}
-
-async function applyBatchTTL(input) {
-  const result = await workspaceStore.batchSetTTLSelected(input)
-  if (result?.success && !result.stale) {
-    connectionsStore.showGlobalToast(t('keyTree.batchTTLOk', { n: result.affected }), true)
-  }
-  return result
-}
-
-// 选中 key 的公共前缀（按最后一个 : 截断，保证 key 名不被吃掉）
-function commonKeyPrefix(keys) {
-  if (!keys.length) return ''
-  let prefix = keys[0]
-  for (const key of keys.slice(1)) {
-    let i = 0
-    while (i < prefix.length && i < key.length && prefix[i] === key[i]) i++
-    prefix = prefix.slice(0, i)
-    if (!prefix) break
-  }
-  const idx = prefix.lastIndexOf(':')
-  return idx >= 0 ? prefix.slice(0, idx + 1) : prefix
-}
 
 async function importKeys() {
   if (readOnly.value || !activeConn.value) return
@@ -884,9 +834,7 @@ async function importKeys() {
       connectionsStore.showGlobalToast(result.message, !!result.success)
     }
     if (result?.affected > 0 && workspaceStore.activeConnID === connID && workspaceStore.currentDB === db) {
-      // 导入完成后刷新当前列表，新 key 才会出现
-      const pattern = workspaceStore.activeSession?.pattern || '*'
-      await workspaceStore.search(pattern)
+      await workspaceStore.refreshKeyList({ afterWrite: true })
     }
   } catch (e) {
     connectionsStore.showGlobalToast(e?.message || String(e), false)
@@ -1488,22 +1436,37 @@ function collapseVisibleTree() {
 .key-tree.theme-dark .shortcut-row:not(.active) { color: var(--ui-secondary); }
 .batch-info { flex: 1; min-width: 0; font-weight: 600; }
 .batch-readonly { font-size: 12px; }
+.batch-layer-enter-active { --batch-motion: var(--motion-base) var(--ease-out); }
+.batch-layer-leave-active { --batch-motion: var(--motion-fast) ease-in; }
+.batch-layer-enter-active, .batch-layer-leave-active { transition: opacity var(--batch-motion); }
+.batch-layer-enter-from, .batch-layer-leave-to { opacity: 0; }
+.batch-layer-enter-active > :deep([role=dialog]), .batch-layer-leave-active > :deep([role=dialog]) {
+  transition: transform var(--batch-motion);
+}
+.batch-layer-enter-from > :deep([role=dialog]), .batch-layer-leave-to > :deep([role=dialog]) {
+  transform: translateY(calc(var(--batch-anchor, 0px) + 6px)) scale(.985);
+}
+.batch-layer-leave-active > :deep([role=dialog]) { pointer-events: none; }
 .more-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2400;
+  z-index: 12000;
   background: transparent;
 }
 .more-menu {
+  --batch-anchor: -100%;
   position: fixed;
-  transform: translateY(-100%);
+  transform: translateY(var(--batch-anchor));
   min-width: 176px;
-  padding: 5px 0;
+  max-width: 340px;
+  overflow: auto;
+  padding: 0 0 5px;
   border-radius: 10px;
   border: 1px solid rgba(214, 224, 236, 0.9);
   background: #fff;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
 }
+.more-menu.pop-in-up { padding-top: 5px; }
 .more-menu.theme-dark {
   border-color: rgba(71, 85, 105, 0.92);
   background: rgba(15, 23, 42, 0.98);
@@ -1519,6 +1482,8 @@ function collapseVisibleTree() {
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .more-item:hover:not(:disabled) { background: rgba(239, 246, 255, 0.9); }
 .more-item:disabled { opacity: 0.45; cursor: default; }
@@ -1527,10 +1492,29 @@ function collapseVisibleTree() {
 .more-divider { height: 1px; margin: 4px 0; background: rgba(226, 232, 240, 0.9); }
 .more-menu.theme-dark .more-divider { background: rgba(51, 65, 85, 0.9); }
 .more-title {
-  padding: 4px 14px;
-  font-size: 11px;
-  color: #94a3b8;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: inherit;
+  padding: 5px 7px 4px 14px;
+  font-size: 12px;
+  color: var(--ui-secondary);
 }
+.menu-close {
+  flex: 0 0 26px;
+  height: 26px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 18px;
+}
+.menu-close:hover { background: var(--ui-hover); }
 .more-subtitle {
   padding: 6px 14px 2px;
   font-size: 11px;
@@ -1551,17 +1535,6 @@ function collapseVisibleTree() {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .more-input:focus { border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18); }
-.more-actions { display: flex; gap: 8px; padding: 2px 14px 8px; }
-.more-btn.danger {
-  border-color: rgba(248, 113, 113, 0.9);
-  background: rgba(254, 226, 226, 0.9);
-  color: #b91c1c;
-}
-.more-menu.theme-dark .more-btn.danger {
-  border-color: rgba(185, 28, 28, 0.7);
-  background: rgba(127, 29, 29, 0.5);
-  color: #fecaca;
-}
 .more-btn {
   height: 26px;
   padding: 0 12px;

@@ -9,7 +9,7 @@ import (
 )
 
 func (a *App) SetStringChecked(connID string, db int, key, value, token string) config.EditResult {
-	return a.checkedEdit(connID, db, func(ctx context.Context, clientID string) config.EditResult {
+	return a.checkedEditNamed(connID, db, "set", func(ctx context.Context, clientID string) config.EditResult {
 		client, release, err := a.manager.NewOperationClientForDB(clientID, db)
 		if err != nil {
 			return config.EditResult{Code: "rejected", Message: err.Error()}
@@ -20,7 +20,7 @@ func (a *App) SetStringChecked(connID string, db int, key, value, token string) 
 }
 
 func (a *App) HSetChecked(connID string, db int, key, field, value, expected string, existed bool) config.EditResult {
-	return a.checkedEdit(connID, db, func(ctx context.Context, clientID string) config.EditResult {
+	return a.checkedEditNamed(connID, db, "set", func(ctx context.Context, clientID string) config.EditResult {
 		client, release, err := a.manager.NewOperationClientForDB(clientID, db)
 		if err != nil {
 			return config.EditResult{Code: "rejected", Message: err.Error()}
@@ -31,11 +31,19 @@ func (a *App) HSetChecked(connID string, db int, key, field, value, expected str
 }
 
 func (a *App) checkedEdit(connID string, db int, run func(context.Context, string) config.EditResult) config.EditResult {
+	return a.checkedEditNamed(connID, db, "write", run)
+}
+
+func (a *App) checkedEditNamed(connID string, db int, kind string, run func(context.Context, string) config.EditResult) config.EditResult {
 	if db < 0 {
-		return config.EditResult{Code: "invalid", Message: "Invalid database"}
+		result := config.EditResult{Code: "invalid", Message: "Invalid database"}
+		a.recordEditOperation(kind, connID, db, result)
+		return result
 	}
 	if err := a.ensureWritable(connID); err != nil {
-		return config.EditResult{Code: "rejected", Message: err.Error()}
+		result := config.EditResult{Code: "rejected", Message: err.Error()}
+		a.recordEditOperation(kind, connID, db, result)
+		return result
 	}
 	parent := a.ctx
 	if parent == nil {
@@ -43,5 +51,7 @@ func (a *App) checkedEdit(connID string, db int, run func(context.Context, strin
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	return run(ctx, connID)
+	result := run(ctx, connID)
+	a.recordEditOperation(kind, connID, db, result)
+	return result
 }

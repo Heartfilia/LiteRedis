@@ -1,6 +1,11 @@
 <template>
   <div class="list-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <MemberLocation :location="location" :editing="expandShow" />
+    <div v-if="pageStart" class="list-window">
+      <span>{{ labels.listWindow(pageStart) }}</span>
+      <button type="button" @click="workspaceStore.selectKey(keyValue.key, { refresh: true })">{{ labels.fromStart }}</button>
+    </div>
     <div class="toolbar">
       <button class="btn-add" :disabled="editingIdx >= 0 || readOnly" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addElement')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar">
@@ -45,7 +50,7 @@
     <div ref="listWrapRef" class="list-wrap">
       <div v-if="vTopPad" :style="{ height: vTopPad + 'px' }" aria-hidden="true"></div>
       <template v-for="(item, idx) in displayItems" :key="idx">
-      <div v-if="idx >= vStart && idx < vEnd" class="list-item" data-vrow>
+      <div v-if="idx >= vStart && idx < vEnd" class="list-item" data-vrow :class="{ 'value-hit': mark?.index === idx }">
         <span
           class="idx-badge"
           @click="openExtractMenu($event, displayOriginalIndices[idx])"
@@ -58,7 +63,7 @@
           class="item-val"
           @dblclick="searchResults === null && sortOrder === 'none' && startEdit(displayOriginalIndices[idx], item)"
         >
-          <span class="val-preview">{{ item }}</span>
+          <span class="val-preview"><ValueMark v-if="mark?.index === idx" :parts="mark" /><template v-else>{{ item }}</template></span>
         </span>
         <input
           v-else
@@ -70,9 +75,9 @@
         <div class="item-actions">
           <template v-if="editingIdx < 0 || editingIdx !== displayOriginalIndices[idx]">
             <button class="btn-tiny" :class="{ copied: copiedItem === item + idx }" @click="copyItem(item, idx)">{{ copiedItem === item + idx ? '✓' : t('keyEditor.copy') }}</button>
-            <button v-if="searchResults === null && sortOrder === 'none'" class="btn-tiny" @click="openEdit(displayOriginalIndices[idx], item, $event)">{{ t('keyEditor.edit') }}</button>
+            <button v-if="!pageStart && searchResults === null && sortOrder === 'none'" class="btn-tiny" @click="openEdit(displayOriginalIndices[idx], item, $event)">{{ t('keyEditor.edit') }}</button>
             <InlineDeleteConfirm
-              v-if="displayOriginalIndices[idx] >= 0 && !connectionsStore.isReadOnly(workspaceStore.activeConnID)"
+              v-if="displayOriginalIndices[idx] >= 0 && !readOnly"
               :label="t('keyEditor.delete')"
               :confirm-text="t('keyEditor.confirmDelete')"
               :reset-token="`${props.keyValue?.key || ''}:${displayOriginalIndices[idx]}:${item}`"
@@ -135,6 +140,10 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
+import { valueSearchLabels } from '../../i18n/valueSearch.js'
+import { useRowLocation } from './useValueLocation.js'
+import MemberLocation from './MemberLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { registerEditorGuard } from '../../utils/editSafety.js'
 import { lPush, rPush, lSet, lRemoveAtChecked, searchValue, getValue } from '../../api/wails.js'
@@ -150,9 +159,13 @@ import './editorShared.css'
 const props = defineProps({ keyValue: Object })
 const workspaceStore = useWorkspaceStore()
 const connectionsStore = useConnectionsStore()
-const readOnly = computed(() => connectionsStore.isReadOnly(workspaceStore.activeConnID))
+// All list write paths assume a continuous prefix starting at 0. A direct
+// jump is a separate read-only window until the normal first page is opened.
+const pageStart = computed(() => props.keyValue?.listStart || 0)
+const readOnly = computed(() => !!pageStart.value || connectionsStore.isReadOnly(workspaceStore.activeConnID))
 const settingsStore = useSettingsStore()
 const { t, lang } = useI18n()
+const labels = computed(() => valueSearchLabels[lang.value])
 const requestGuard = createRequestGuard(() => ({
   connID: workspaceStore.activeConnID,
   db: workspaceStore.currentDB,
@@ -161,7 +174,7 @@ const requestGuard = createRequestGuard(() => ({
 
 // 长列表窗口化：超过 120 行时只渲染可视区附近的行
 const listWrapRef = ref(null)
-const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad } = useRowVirtualizer({
+const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad, reveal } = useRowVirtualizer({
   containerRef: listWrapRef,
   count: computed(() => displayItems.value?.length || 0),
 })
@@ -251,7 +264,7 @@ const sortedIndexed = computed(() => {
     return items.map(item => ({ item, origIdx: -1 }))
   }
   // 非搜索模式：保留原始索引用于编辑和精确删除
-  const indexed = rawItems.value.map((item, i) => ({ item, origIdx: i }))
+  const indexed = rawItems.value.map((item, i) => ({ item, origIdx: pageStart.value + i }))
   if (sortOrder.value === 'asc')  indexed.sort((a, b) => a.item.localeCompare(b.item))
   if (sortOrder.value === 'desc') indexed.sort((a, b) => b.item.localeCompare(a.item))
   return indexed
@@ -264,6 +277,9 @@ const displayItems = computed(() =>
 const displayOriginalIndices = computed(() =>
   sortedIndexed.value.map(({ origIdx }) => origIdx)
 )
+const { location, mark } = useRowLocation(props, {
+  items: displayItems, indices: displayOriginalIndices, container: listWrapRef, reveal, hasMore, searchResults,
+})
 
 const lastKey = ref('')
 function persistSearchState(key = props.keyValue?.key || lastKey.value) {
@@ -279,7 +295,6 @@ watch(searchQuery, () => {
 
 onBeforeUnmount(() => {
   requestGuard.invalidateAll()
-  persistSearchState()
 })
 
 watch(() => props.keyValue, (kv) => {
@@ -323,7 +338,7 @@ watch(() => props.keyValue, (kv) => {
 const extractMenu = reactive({ visible: false, x: 0, y: 0, position: '' })
 function openExtractMenu(e, position) {
   // 仅开发者模式且开启本地数据提取 API 时才弹出浏览器入口
-  if (position < 0 || !settingsStore.localApiEnabled || !settingsStore.debugMode) return
+  if (pageStart.value || position < 0 || !settingsStore.localApiEnabled || !settingsStore.debugMode) return
   extractMenu.x = e.clientX
   extractMenu.y = e.clientY
   extractMenu.position = position
@@ -530,7 +545,7 @@ async function saveEdit(idx) {
 
 async function removeItem(val, origIdx) {
   if (searchResults.value !== null || !Number.isInteger(origIdx) || origIdx < 0 || rawItems.value[origIdx] !== val) return
-  if (writeSaving.value || expandSaving.value || valueLoading.value || editingIdx.value >= 0 || connectionsStore.isReadOnly(workspaceStore.activeConnID)) return
+  if (writeSaving.value || expandSaving.value || valueLoading.value || editingIdx.value >= 0 || readOnly.value) return
   const request = requestGuard.begin(`write:remove:${origIdx}`)
   writeSaving.value = true
   try {
@@ -609,6 +624,8 @@ async function addItem() {
   text-transform: uppercase; letter-spacing: 0.08em; flex-shrink: 0;
 }
 .list-wrap { flex: 1; overflow-y: auto; }
+.list-window { display: flex; align-items: center; gap: 8px; color: var(--ui-secondary); font-size: var(--ui-font-caption); }
+.list-window button { color: var(--ui-accent); background: transparent; border: 0; font: inherit; cursor: pointer; }
 .list-item { display: flex; align-items: center; gap: 6px; padding: 6px 6px; border-bottom: 1px solid rgba(241, 245, 249, 0.96); font-size: 12px; }
 .list-item:hover { background: rgba(248, 250, 252, 0.9); }
 .idx-badge { background: rgba(239, 246, 255, 0.96); color: #1d4ed8; padding: 1px 6px; border-radius: var(--radius-xs); font-size: 10px; flex-shrink: 0; min-width: 28px; text-align: center; font-weight: 600; }

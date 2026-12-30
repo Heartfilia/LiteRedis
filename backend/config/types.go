@@ -384,13 +384,22 @@ type SlowLogEntry struct {
 	Node       string `json:"node,omitempty"`
 }
 
+// BatchKeyOutcome follows request order. Code is a stable reason, never a value
+// or raw transport diagnostic. The UI derives the destination from its plan.
+type BatchKeyOutcome struct {
+	Key    string `json:"key"`
+	Status string `json:"status"`
+	Code   string `json:"code,omitempty"`
+}
+
 // BatchKeyResult 批量操作结果
 type BatchKeyResult struct {
-	Code     string `json:"code,omitempty"`
-	Success  bool   `json:"success"`
-	Affected int    `json:"affected"`
-	Failed   int    `json:"failed"`
-	Message  string `json:"message,omitempty"`
+	Code     string            `json:"code,omitempty"`
+	Success  bool              `json:"success"`
+	Affected int               `json:"affected"`
+	Failed   int               `json:"failed"`
+	Message  string            `json:"message,omitempty"`
+	Outcomes []BatchKeyOutcome `json:"outcomes,omitempty"`
 }
 
 // RedisConsoleResult Redis Console 执行结果

@@ -68,12 +68,29 @@ export namespace config {
 	        this.command_history = source["command_history"];
 	    }
 	}
+	export class BatchKeyOutcome {
+	    key: string;
+	    status: string;
+	    code?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new BatchKeyOutcome(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.status = source["status"];
+	        this.code = source["code"];
+	    }
+	}
 	export class BatchKeyResult {
 	    code?: string;
 	    success: boolean;
 	    affected: number;
 	    failed: number;
 	    message?: string;
+	    outcomes?: BatchKeyOutcome[];
 
 	    static createFrom(source: any = {}) {
 	        return new BatchKeyResult(source);
@@ -86,7 +103,26 @@ export namespace config {
 	        this.affected = source["affected"];
 	        this.failed = source["failed"];
 	        this.message = source["message"];
+	        this.outcomes = this.convertValues(source["outcomes"], BatchKeyOutcome);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SSHConfig {
 	    host: string;
@@ -510,6 +546,123 @@ export namespace config {
 		}
 	}
 
+	export class OperationRecord {
+	    id: string;
+	    // Go type: time
+	    at: any;
+	    kind: string;
+	    conn_id: string;
+	    conn_name?: string;
+	    db: number;
+	    target_conn_id?: string;
+	    target_conn_name?: string;
+	    target_db?: number;
+	    total: number;
+	    succeeded: number;
+	    skipped: number;
+	    failed: number;
+	    status: string;
+	    code?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new OperationRecord(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.at = this.convertValues(source["at"], null);
+	        this.kind = source["kind"];
+	        this.conn_id = source["conn_id"];
+	        this.conn_name = source["conn_name"];
+	        this.db = source["db"];
+	        this.target_conn_id = source["target_conn_id"];
+	        this.target_conn_name = source["target_conn_name"];
+	        this.target_db = source["target_db"];
+	        this.total = source["total"];
+	        this.succeeded = source["succeeded"];
+	        this.skipped = source["skipped"];
+	        this.failed = source["failed"];
+	        this.status = source["status"];
+	        this.code = source["code"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class OperationRecordPage {
+	    records: OperationRecord[];
+	    total: number;
+
+	    static createFrom(source: any = {}) {
+	        return new OperationRecordPage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.records = this.convertValues(source["records"], OperationRecord);
+	        this.total = source["total"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class OperationRecordQuery {
+	    conn_id?: string;
+	    db: number;
+	    kind?: string;
+	    status?: string;
+	    from?: string;
+	    to?: string;
+	    limit: number;
+	    offset: number;
+
+	    static createFrom(source: any = {}) {
+	        return new OperationRecordQuery(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.conn_id = source["conn_id"];
+	        this.db = source["db"];
+	        this.kind = source["kind"];
+	        this.status = source["status"];
+	        this.from = source["from"];
+	        this.to = source["to"];
+	        this.limit = source["limit"];
+	        this.offset = source["offset"];
+	    }
+	}
 	export class OperationResult {
 	    code?: string;
 	    success: boolean;
@@ -826,6 +979,38 @@ export namespace config {
 
 export namespace main {
 
+	export class BatchPreview {
+	    rows: redis.BatchKeyCheck[];
+	    code?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new BatchPreview(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rows = this.convertValues(source["rows"], redis.BatchKeyCheck);
+	        this.code = source["code"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ConnectResult {
 	    success: boolean;
 	    stale?: boolean;
@@ -1038,6 +1223,38 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class PrefixPreview {
+	    rows: redis.PrefixCheck[];
+	    code?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PrefixPreview(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rows = this.convertValues(source["rows"], redis.PrefixCheck);
+	        this.code = source["code"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PubSubStatus {
 	    running: boolean;
 	    channels: string[];
@@ -1127,6 +1344,20 @@ export namespace main {
 
 export namespace redis {
 
+	export class BatchKeyCheck {
+	    key: string;
+	    ttl: number;
+
+	    static createFrom(source: any = {}) {
+	        return new BatchKeyCheck(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.ttl = source["ttl"];
+	    }
+	}
 	export class CompareSnapshot {
 	    type: string;
 	    ttl: number;
@@ -1238,6 +1469,22 @@ export namespace redis {
 	        this.count = source["count"];
 	    }
 	}
+	export class PrefixCheck {
+	    key: string;
+	    target: string;
+	    status: string;
+
+	    static createFrom(source: any = {}) {
+	        return new PrefixCheck(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.target = source["target"];
+	        this.status = source["status"];
+	    }
+	}
 	export class StringRangePreview {
 	    offset: number;
 	    next_offset: number;
@@ -1265,6 +1512,176 @@ export namespace redis {
 	        this.start = source["start"];
 	        this.end = source["end"];
 	    }
+	}
+	export class ValueSearchKey {
+	    name: string;
+	    type: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ValueSearchKey(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.type = source["type"];
+	    }
+	}
+	export class ValueSearchMatch {
+	    kind?: string;
+	    location?: string;
+	    offset?: number;
+	    before?: string;
+	    match?: string;
+	    after?: string;
+	    anchor?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ValueSearchMatch(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.location = source["location"];
+	        this.offset = source["offset"];
+	        this.before = source["before"];
+	        this.match = source["match"];
+	        this.after = source["after"];
+	        this.anchor = source["anchor"];
+	    }
+	}
+	export class ValueSearchRequest {
+	    id: string;
+	    keys: ValueSearchKey[];
+	    query: string;
+	    case_sensitive: boolean;
+	    environment: string;
+	    confirmed: boolean;
+	    total: number;
+	    offset: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ValueSearchRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.keys = this.convertValues(source["keys"], ValueSearchKey);
+	        this.query = source["query"];
+	        this.case_sensitive = source["case_sensitive"];
+	        this.environment = source["environment"];
+	        this.confirmed = source["confirmed"];
+	        this.total = source["total"];
+	        this.offset = source["offset"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ValueSearchRow {
+	    key: string;
+	    type: string;
+	    state: string;
+	    match_count?: number;
+	    kind?: string;
+	    location?: string;
+	    offset?: number;
+	    before?: string;
+	    match?: string;
+	    after?: string;
+	    anchor?: string;
+	    additional?: ValueSearchMatch[];
+
+	    static createFrom(source: any = {}) {
+	        return new ValueSearchRow(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.type = source["type"];
+	        this.state = source["state"];
+	        this.match_count = source["match_count"];
+	        this.kind = source["kind"];
+	        this.location = source["location"];
+	        this.offset = source["offset"];
+	        this.before = source["before"];
+	        this.match = source["match"];
+	        this.after = source["after"];
+	        this.anchor = source["anchor"];
+	        this.additional = this.convertValues(source["additional"], ValueSearchMatch);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ValueSearchResult {
+	    code?: string;
+	    rows?: ValueSearchRow[];
+	    read_bytes: number;
+	    delay_ms: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ValueSearchResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.rows = this.convertValues(source["rows"], ValueSearchRow);
+	        this.read_bytes = source["read_bytes"];
+	        this.delay_ms = source["delay_ms"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

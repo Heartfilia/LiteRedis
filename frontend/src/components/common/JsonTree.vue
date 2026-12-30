@@ -5,7 +5,7 @@
       v-for="row in windowRows"
       :key="row.path"
       class="json-row"
-      :class="{ 'is-wrap': wrap }"
+      :class="{ 'is-wrap': wrap, 'value-hit': focusNode?.path === row.path }"
       :style="{ paddingLeft: (matches ? 4 : 4 + Math.min(row.depth, 16) * 16) + 'px' }"
       data-vrow
       :data-vkey="row.path"
@@ -14,11 +14,17 @@
       @contextmenu.stop.prevent="openNodeMenu($event, row)"
     >
       <span v-if="matches" class="json-key">{{ jsonPathFor(data, row.path) }}</span>
-      <span v-else-if="row.isContainer" class="json-caret">{{ expandedPaths.has(row.path) ? '▾' : '▸' }}</span>
+      <span v-else-if="row.isContainer" class="json-caret">{{ expanded(row.path) ? '▾' : '▸' }}</span>
       <span v-else class="json-caret placeholder" />
-      <span v-if="!matches && row.label !== null" class="json-key">{{ row.label }}</span>
+      <span v-if="!matches && row.label !== null" class="json-key">
+        <ValueMark v-if="focusNode?.field && focusNode.path === row.path" :parts="focusNode.parts" />
+        <template v-else>{{ row.label }}</template>
+      </span>
       <span v-if="matches || row.label !== null" class="json-sep">:</span>
-      <span v-if="!row.isContainer" class="json-value" :class="valueClass(row.value)" :title="timeHint(row.value)">{{ displayValue(row.value) }}</span>
+      <span v-if="!row.isContainer" class="json-value" :class="valueClass(row.value)" :title="timeHint(row.value)">
+        <ValueMark v-if="focusNode?.path === row.path && !focusNode.field" :parts="focusNode.parts" />
+        <template v-else>{{ displayValue(row.value) }}</template>
+      </span>
       <span v-else class="json-summary" :class="{ 'is-result': matches }">{{ summary(row) }}</span>
     </div>
     <div v-if="bottomPad" class="json-pad" :style="{ height: bottomPad + 'px' }" aria-hidden="true" />
@@ -52,13 +58,16 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useI18n } from '../../i18n/index.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { useWorkspaceStore } from '../../stores/workspace.js'
 import { flattenJsonRows, jsonPathFor, timestampPreview } from '../../utils/jsonTree.js'
 import { useVariableVirtualizer } from '../../utils/virtualList.js'
 import { JsonNumber, stringifyJsonLossless, formatJsonLossless } from '../../utils/losslessJson.js'
+import ValueMark from '../editor/ValueMark.vue'
 
 const props = defineProps({
   data: { type: null, default: null },
   matches: { type: Object, default: null },
+  target: { type: Object, default: null },
   wrap: { type: Boolean, default: false },
 })
 
@@ -75,7 +84,11 @@ watch(
   }
 )
 
-const rows = computed(() => props.matches?.rows ?? flattenJsonRows(props.data, (path) => expandedPaths.value.has(path)))
+const focusNode = computed(() => props.matches ? null : props.target)
+// Temporary expansion follows the active hit and leaves manual choices intact.
+const autoPaths = ref(new Set())
+function expanded(path) { return expandedPaths.value.has(path) || autoPaths.value.has(path) }
+const rows = computed(() => props.matches?.rows ?? flattenJsonRows(props.data, expanded))
 
 // 大 JSON 只渲染可视区附近的行；换行模式下行高不固定，用变高窗口
 const rootRef = ref(null)
@@ -115,8 +128,10 @@ const windowRows = computed(() => {
 function toggleRow(row) {
   if (props.matches || !row.isContainer) return
   const next = new Set(expandedPaths.value)
-  if (next.has(row.path)) next.delete(row.path)
-  else next.add(row.path)
+  if (expanded(row.path)) {
+    next.delete(row.path)
+    autoPaths.value.delete(row.path)
+  } else next.add(row.path)
   expandedPaths.value = next
 }
 
@@ -151,6 +166,30 @@ function displayValue(value) {
 
 // ---- 右键菜单：复制 key / value / JSONPath ----
 const menu = reactive({ visible: false, x: 0, y: 0, key: '', value: null, path: '' })
+const workspace = useWorkspaceStore()
+watch(focusNode, async (node, _, onCleanup) => {
+  autoPaths.value = new Set(node?.ancestors)
+  menu.visible = false
+  if (!node) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  await nextTick()
+  if (cancelled || !rootRef.value) return
+  const index = rows.value.findIndex(row => row.path === node.path)
+  if (index < 0) return
+  virtualizer.reveal(index)
+  await nextTick()
+  if (cancelled || !rootRef.value) return
+  const el = rootRef.value
+  const match = el.querySelector('mark.value-mark')
+  if (!match) return
+  const rect = match.getClientRects()[0]
+  if (!rect) return
+  const bounds = el.getBoundingClientRect()
+  el.scrollTop += rect.top - bounds.top - (el.clientHeight - rect.height) / 2
+  el.scrollLeft += rect.left - bounds.left - Math.max(0, (el.clientWidth - rect.width) / 2)
+}, { immediate: true, flush: 'post' })
+watch(() => workspace.activeKeyTab?.id, () => { menu.visible = false })
 watch([() => props.data, () => props.matches], () => {
   menu.visible = false
   menu.value = null

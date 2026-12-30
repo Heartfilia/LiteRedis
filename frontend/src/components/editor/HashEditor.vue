@@ -1,6 +1,7 @@
 <template>
   <div class="hash-editor" :class="`theme-${settingsStore.themeMode || 'light'}`">
     <FloatingMessage :message="msg" :success="ok" />
+    <MemberLocation :location="location" :editing="expandShow" />
     <div class="toolbar">
       <button class="btn-add" :class="{ 'success-flash': addFlashing }" :title="t('keyEditor.addField')" @click="showAdd = !showAdd">+</button>
       <div class="search-bar" :class="{ 'search-bar-filter-active': calcSearchHighlight, 'search-bar-invalid': calcFilterHintVisible }">
@@ -254,12 +255,12 @@
         <tbody>
           <tr v-if="vTopPad" aria-hidden="true"><td :colspan="4" :style="{ height: vTopPad + 'px', padding: 0, border: 0 }"></td></tr>
           <template v-for="([field, val], idx) in displayEntries" :key="field">
-          <tr v-if="idx >= vStart && idx < vEnd" data-vrow>
+          <tr v-if="idx >= vStart && idx < vEnd" data-vrow :class="{ 'value-hit': mark?.index === idx }">
             <td class="num-cell" @click="openExtractMenu($event, field)" @contextmenu.prevent="openExtractMenu($event, field)">{{ idx + 1 }}</td>
-            <td class="field-cell" :style="fieldColumnStyle">{{ field }}</td>
+            <td class="field-cell" :style="fieldColumnStyle"><ValueMark v-if="mark?.index === idx && mark.kind === 'field'" :parts="mark" /><template v-else>{{ field }}</template></td>
             <td class="value-cell" :style="valueColumnStyle">
               <span v-if="editingField !== field" class="value-text">
-                <span class="val-preview">{{ val }}</span>
+                <span class="val-preview"><ValueMark v-if="mark?.index === idx && mark.kind === 'value'" :parts="mark" /><template v-else>{{ val }}</template></span>
               </span>
               <input v-else v-model="editValue" class="value-edit-input" @keydown.enter="saveEdit(field)" @keydown.esc="cancelEdit()" />
             </td>
@@ -340,6 +341,9 @@ import { useSettingsStore } from '../../stores/settings.js'
 import { useI18n } from '../../i18n/index.js'
 import { copyToClipboard } from '../../utils/clipboard.js'
 import { useRowVirtualizer } from '../../utils/virtualList.js'
+import { useRowLocation } from './useValueLocation.js'
+import MemberLocation from './MemberLocation.vue'
+import ValueMark from './ValueMark.vue'
 import { createRequestGuard } from '../../utils/requestGuard.js'
 import { hSetChecked, hDel, searchValue, getValue } from '../../api/wails.js'
 import { editResultMessage, registerEditorGuard } from '../../utils/editSafety.js'
@@ -561,10 +565,11 @@ const displayEntries = computed(() => sortedEntries.value)
 
 // 长列表窗口化：超过 120 行时只渲染可视区附近的行
 const hashWrapRef = ref(null)
-const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad } = useRowVirtualizer({
+const { start: vStart, end: vEnd, topPad: vTopPad, bottomPad: vBottomPad, reveal } = useRowVirtualizer({
   containerRef: hashWrapRef,
   count: computed(() => displayEntries.value?.length || 0),
 })
+const { location, mark } = useRowLocation(props, { items: displayEntries, container: hashWrapRef, reveal, hasMore, searchResults })
 
 const lastKey = ref('')
 function persistSearchState(key = props.keyValue?.key || lastKey.value) {
@@ -618,7 +623,6 @@ watch(calcGroupOptions, (options) => {
 
 onBeforeUnmount(() => {
   requestGuard.invalidateAll()
-  persistSearchState()
   hideCalcFilterHint()
 })
 

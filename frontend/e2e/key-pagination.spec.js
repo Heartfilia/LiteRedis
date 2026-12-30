@@ -71,6 +71,80 @@ test('cluster fuzzy search retains the scrolled list while loading all three pag
   await expect(page.locator('.tree-scroll .node-row').first()).toContainText('hermes')
 })
 
+test('list refresh keeps the search, replaces all pages and returns to the first row', async ({ page }) => {
+  await openPagedSearch(page)
+  const list = page.locator('.tree-scroll')
+  await page.locator('.btn-load-more').click()
+  await page.evaluate(() => window.__finishPage())
+  await expectLoadedKeys(page, 400)
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(1000)
+  const refresh = page.getByRole('button', { name: '刷新 Key 列表' })
+  await expect(refresh).toBeVisible({ timeout: 2000 })
+  const filter = page.locator('.filter-toggle')
+  const [valueBox, filterBox, refreshBox] = await Promise.all([
+    page.locator('.value-search-toggle').boundingBox(), filter.boundingBox(), refresh.boundingBox(),
+  ])
+  expect(valueBox.x + valueBox.width).toBeLessThanOrEqual(filterBox.x)
+  expect(filterBox.x + filterBox.width).toBeLessThanOrEqual(refreshBox.x)
+  for (const box of [valueBox, refreshBox]) {
+    expect(Math.abs(box.y + box.height / 2 - filterBox.y - filterBox.height / 2)).toBeLessThan(2)
+  }
+  await refresh.click()
+  await expectLoadedKeys(page, 200)
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0)
+  expect(await page.evaluate(() => window.__scanCalls.map(c => [c.pattern, c.cursor]))).toEqual(
+    [0, 1, 0].map(cursor => ['hermes:thor:aweme_ios*', cursor]))
+  await expect(page.locator('.btn-load-more')).toBeEnabled()
+})
+
+test('refresh uses open and applied filters, updates metadata and leaves the editor draft alone', async ({ page }) => {
+  await installWailsMock(page)
+  await page.goto('/')
+  await page.evaluate(() => {
+    window.keyReads = []
+    window.measured = []
+    window.scanCount = 0
+    window.go.main.App = new Proxy(window.go.main.App, { get(target, method) {
+      if (method === 'ScanKeys') return async () => {
+        const n = ++window.scanCount
+        return { keys: ['a', 'b', 'c'].map((name, i) => ({ name: name + n, type: i === 2 ? 'hash' : 'string', ttl: -1 })) }
+      }
+      if (method === 'GetValue') return async (_conn, key) => {
+        window.keyReads.push(key)
+        return { key, type: 'string', string_val: 'initial' }
+      }
+      if (method === 'InspectLoadedKeys') return async (_conn, _db, names) => {
+        window.measured.push(names)
+        return names.map((name, i) => ({ name, type: i === 2 ? 'hash' : 'string', ttl: -1, bytes: 10 * (i + 1), count: 2 }))
+      }
+      return target[method]
+    } })
+  })
+  await page.locator('.conn-item .conn-main').first().click()
+  await page.locator('.tree-scroll .leaf-row').first().click()
+  const editor = page.locator('.string-editor textarea')
+  await editor.fill('keep this draft')
+  await page.getByText('高级筛选').click()
+  const panel = page.locator('.filter-panel')
+  await panel.locator('select').first().selectOption('string')
+  const min = panel.getByLabel('内存 (B) 最小')
+  await min.fill('-1')
+  const refresh = page.getByRole('button', { name: '刷新 Key 列表' })
+  await expect(refresh).toBeDisabled()
+  await min.fill('15')
+  await refresh.click()
+  await expect(page.locator('.tree-scroll .leaf-label')).toHaveText(['b2'])
+  await expect(min).toHaveValue('15')
+  await panel.locator('.apply').click()
+  await refresh.click()
+  await expect(page.locator('.tree-scroll .leaf-label')).toHaveText(['b3'])
+  await expect(page.locator('.filter-toggle')).toContainText('1/3')
+  await expect(editor).toHaveValue('keep this draft')
+  await expect(page.locator('.key-tab.dirty')).toHaveCount(1)
+  expect(await page.evaluate(() => [window.keyReads, window.measured])).toEqual([['a1'], [['a2', 'b2', 'c2'], ['a3', 'b3', 'c3']]])
+})
+
 test('repeated SCAN keys are merged once and an empty continuation page keeps existing results', async ({ page }) => {
   await openPagedSearch(page)
   await page.evaluate(() => {

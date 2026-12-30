@@ -11,19 +11,15 @@ var errStaleConfig = errors.New("configuration changed or was deleted; reopen be
 // Lock a stable sidecar, not the JSON file replaced by AtomicWriteFile. Never
 // unlink it: a waiter could still hold the old file open. The OS releases the
 // lock even when an instance crashes. Hold it only through the local update.
-func lockConfigFile(path string, create bool) (func(), error) {
-	flags := os.O_RDONLY
-	if create {
-		flags = os.O_CREATE | os.O_RDWR
-	}
+func lockSidecar(path string, timeout time.Duration) (func(), error) {
 	if _, err := regularFileExists(path); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, flags, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for {
 		locked, err := tryStoreLock(f)
 		if locked {
@@ -50,7 +46,7 @@ func beginStoreUpdate() (*ConfigStore, func(), error) {
 		return nil, nil, err
 	}
 	storeMu.Lock()
-	unlock, err := lockConfigFile(path+".lock", true)
+	unlock, err := lockSidecar(path+".lock", 3*time.Second)
 	if err != nil {
 		storeMu.Unlock()
 		return nil, nil, err

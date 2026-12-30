@@ -125,7 +125,7 @@ func (s *Server) RegenerateToken() error {
 	return nil
 }
 
-// A failed migration is not a first run. Never replace an unreadable token
+// A failed read is not a first run. Never replace an unreadable token
 // or one created by another instance while this window was starting.
 func (s *Server) ensureToken() error {
 	s.tokenMu.Lock()

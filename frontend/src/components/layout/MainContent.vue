@@ -17,6 +17,7 @@
           {{ watermarkText }}
         </div>
       </div>
+      <slot />
       <KeyEditor />
     </div>
     </div>

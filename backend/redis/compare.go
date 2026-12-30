@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"LiteRedis/backend/config"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -68,8 +69,14 @@ func ReadCompareSnapshot(ctx context.Context, client redis.UniversalClient, key 
 	if err != nil || entry.Type != kind {
 		return result, ctx.Err() // Never pass export-specific errors or data to the UI.
 	}
-	rows := make([][]string, 0, info.Count)
-	switch kind {
+	return snapshotRows(entry), nil
+}
+
+// Comparison and content search use the same stable ordering and UTF-8 checks.
+func snapshotRows(entry config.ExportedKey) CompareSnapshot {
+	result := CompareSnapshot{Type: entry.Type, TTL: entry.TTL, State: "incomplete"}
+	rows := make([][]string, 0)
+	switch entry.Type {
 	case "string":
 		rows = append(rows, []string{"$", entry.String})
 	case "hash":
@@ -103,13 +110,13 @@ func ReadCompareSnapshot(ctx context.Context, client redis.UniversalClient, key 
 	for _, row := range rows {
 		if !utf8.ValidString(row[0]) || !utf8.ValidString(row[1]) {
 			result.State = "binary" // Wails JSON would replace invalid bytes with U+FFFD.
-			return result, nil
+			return result
 		}
 		if seen[row[0]] {
-			return result, nil // e.g. a zset member moved while paging
+			return result // e.g. a zset member moved while paging
 		}
 		seen[row[0]] = true
 	}
-	result.State, result.TTL, result.Rows = "ok", entry.TTL, rows
-	return result, nil
+	result.State, result.Rows = "ok", rows
+	return result
 }

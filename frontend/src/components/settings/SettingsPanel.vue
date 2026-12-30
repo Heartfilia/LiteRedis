@@ -339,6 +339,8 @@
         </div>
       </div>
 
+      <OperationHistory />
+
       <div class="section-title mt">{{ t('diagnostics.title') }}</div>
       <div class="setting-item">
         <label>
@@ -555,6 +557,7 @@ import { ref, reactive, computed, watch, onBeforeUnmount, onMounted } from 'vue'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useUpdateStore } from '../../stores/update.js'
 import WhatsNewModal from '../common/WhatsNewModal.vue'
+import OperationHistory from './OperationHistory.vue'
 import UiIcon from '../common/UiIcon.vue'
 import { getLocalReleaseNotes, releaseKey } from '../../utils/releaseNotes.js'
 import { useI18n } from '../../i18n/index.js'
